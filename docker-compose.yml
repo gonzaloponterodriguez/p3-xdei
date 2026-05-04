@@ -1,0 +1,130 @@
+version: "3.8"
+
+services:
+  mongo-db:
+    image: mongo:4.4
+    hostname: mongo-db
+    container_name: db-mongo
+    expose:
+      - "27017"
+    ports:
+      - "27017:27017"
+    networks:
+      - default
+    command: --nojournal
+    volumes:
+      - mongo-db:/data
+
+  orion:
+    image: fiware/orion:3.12.0
+    hostname: orion
+    container_name: fiware-orion
+    depends_on:
+      - mongo-db
+    networks:
+      - default
+    expose:
+      - "1026"
+    ports:
+      - "1026:1026"
+    command: -dbhost mongo-db -logLevel DEBUG
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0.15
+    hostname: mosquitto
+    container_name: mosquitto
+    expose:
+      - "1883"
+      - "9001"
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-conf:/mosquitto/config
+    # Required for mosquitto 2.x to allow anonymous connections
+    command: sh -c "echo 'allow_anonymous true' > /mosquitto/config/mosquitto.conf && echo 'listener 1883 0.0.0.0' >> /mosquitto/config/mosquitto.conf && /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf"
+    networks:
+      - default
+
+  iot-agent:
+    image: fiware/iotagent-json:3.3.0
+    hostname: iot-agent
+    container_name: fiware-iot-agent
+    depends_on:
+      - mongo-db
+      - mosquitto
+      - orion
+    networks:
+      - default
+    expose:
+      - "4041"
+    ports:
+      - "4041:4041"
+    environment:
+      - IOTA_CB_HOST=orion
+      - IOTA_CB_PORT=1026
+      - IOTA_NORTH_PORT=4041
+      - IOTA_REGISTRY_TYPE=mongodb
+      - IOTA_LOG_LEVEL=DEBUG
+      - IOTA_TIMESTAMP=true
+      - IOTA_CB_NGSI_VERSION=v2
+      - IOTA_AUTOCAST=true
+      - IOTA_MONGO_HOST=mongo-db
+      - IOTA_MONGO_PORT=27017
+      - IOTA_MONGO_DB=iotagentjson
+      - IOTA_MQTT_HOST=mosquitto
+      - IOTA_MQTT_PORT=1883
+      - IOTA_PROVIDER_URL=http://iot-agent:4041
+
+  cratedb:
+    image: crate:5.4.1
+    hostname: cratedb
+    container_name: db-crate
+    ports:
+      # Admin UI
+      - "4200:4200"
+      # Transport protocol
+      - "4300:4300"
+    command: >
+      crate
+      -Ccluster.name=democluster
+      -Chttp.cors.enabled=true
+      -Chttp.cors.allow-origin="*"
+    environment:
+      - CRATE_HEAP_SIZE=2g
+    volumes:
+      - cratedb-data:/data
+
+  quantumleap:
+    image: orchestracities/quantumleap
+    hostname: quantumleap
+    container_name: fiware-quantumleap
+    ports:
+      - "8668:8668"
+    depends_on:
+      - cratedb
+      - orion
+    environment:
+      - CRATE_HOST=cratedb
+      - USE_GEOCODING=True
+      - LOGLEVEL=DEBUG
+
+  grafana:
+    image: grafana/grafana:10.1.5
+    container_name: grafana
+    depends_on:
+      - cratedb
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_INSTALL_PLUGINS=https://github.com/Panodata/grafana-map-panel/releases/download/0.9.0/grafana-map-panel-0.9.0.zip;pr0ps-trackmap-panel
+    volumes:
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  mongo-db: ~
+  mosquitto-data: ~
+  mosquitto-conf: ~
+  cratedb-data: ~
+  grafana-data: ~

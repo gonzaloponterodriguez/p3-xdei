@@ -1,0 +1,225 @@
+#!/bin/bash
+
+# Define the PID files for the services
+BACKEND_PID_FILE=".backend.pid"
+SIMULATOR_PID_FILE=".simulator.pid"
+FRONTEND_PID_FILE=".frontend.pid"
+
+start() {
+    echo "Starting Docker services..."
+    docker-compose up -d
+
+    echo "Preparing backend environment..."
+    # Check if venv exists, if not create it and install requirements
+    if [ ! -d "venv" ]; then
+        echo "Virtual environment not found. Creating 'venv'..."
+        python3 -m venv venv
+        echo "Installing requirements..."
+        venv/bin/pip install -r requirements.txt
+    else
+        # Install requirements silently to ensure they are up to date
+        venv/bin/pip install -r requirements.txt > /dev/null 2>&1
+    fi
+
+    echo "Waiting for Orion Context Broker to be ready..."
+    while ! curl -s http://localhost:1026/version > /dev/null; do
+        sleep 2
+    done
+    echo "Orion is ready."
+
+    # Bootstrap completo (IoT Agent + entidades base + datos nacionales)
+    # El flag evita re-generar las 294 entidades nacionales en cada reinicio
+    NATIONAL_FLAG=".national_data_provisioned"
+    if [ ! -f "$NATIONAL_FLAG" ]; then
+        echo "First run: bootstrapping all data (14 cities, ~30s)..."
+        venv/bin/python scripts/generate_national_data.py
+        if [ $? -eq 0 ]; then
+            touch "$NATIONAL_FLAG"
+            echo "Bootstrap completed successfully."
+        else
+            echo "Warning: Bootstrap failed. Check Orion connection and logs."
+        fi
+    else
+        echo "Data already provisioned (delete '$NATIONAL_FLAG' to re-run bootstrap)."
+    fi
+
+    echo "Generating SICUE student profiles (TouristProfile)..."
+    venv/bin/python scripts/generate_sicue_profiles.py
+    if [ $? -eq 0 ]; then
+        echo "SICUE profiles generated successfully."
+    else
+        echo "Warning: SICUE profile generation failed. Check Orion connection and logs."
+    fi
+
+    echo "Running ML matching warm-up..."
+    venv/bin/python scripts/warmup_ml_engine.py
+    if [ $? -eq 0 ]; then
+        echo "ML warm-up completed successfully."
+    else
+        echo "Warning: ML warm-up failed. Matching endpoint may be unavailable until data is fixed."
+    fi
+
+    echo "Starting FastAPI backend..."
+    # Check if backend is already running
+    if [ -f "$BACKEND_PID_FILE" ]; then
+        echo "Backend is already running (PID: $(cat $BACKEND_PID_FILE))."
+    else
+        # Run uvicorn using venv in the background and save its PID
+        nohup venv/bin/uvicorn backend.main:app --reload > backend.log 2>&1 &
+        echo $! > "$BACKEND_PID_FILE"
+        echo "Backend started (PID: $(cat $BACKEND_PID_FILE)). Logs in backend.log"
+    fi
+
+    echo "Starting IoT Simulator..."
+    if [ -f "$SIMULATOR_PID_FILE" ]; then
+        echo "Simulator is already running (PID: $(cat $SIMULATOR_PID_FILE))."
+    else
+        nohup venv/bin/python scripts/iot_simulator.py > simulator.log 2>&1 &
+        echo $! > "$SIMULATOR_PID_FILE"
+        echo "Simulator started (PID: $(cat $SIMULATOR_PID_FILE)). Logs in simulator.log"
+    fi
+
+    echo "Starting Frontend (Vite)..."
+    if [ -f "$FRONTEND_PID_FILE" ]; then
+        echo "Frontend is already running (PID: $(cat $FRONTEND_PID_FILE))."
+    else
+        if [ ! -d "frontend/node_modules" ]; then
+            echo "Installing frontend dependencies..."
+            (cd frontend && npm install > /dev/null 2>&1)
+        fi
+        # Arranca npm run dev dentro de la carpeta frontend
+        nohup sh -c 'cd frontend && npm run dev' > frontend.log 2>&1 &
+        echo $! > "$FRONTEND_PID_FILE"
+        echo "Frontend started (PID: $(cat $FRONTEND_PID_FILE)). Logs in frontend.log (http://localhost:5173)"
+    fi
+}
+
+stop() {
+    echo "Stopping Frontend..."
+    if [ -f "$FRONTEND_PID_FILE" ]; then
+        PID=$(cat "$FRONTEND_PID_FILE")
+        pkill -P $PID 2>/dev/null
+        kill $PID 2>/dev/null
+        rm "$FRONTEND_PID_FILE"
+        echo "Frontend stopped."
+    else
+        pkill -f "vite" 2>/dev/null
+        echo "Frontend stopped (or was not running)."
+    fi
+
+    echo "Stopping FastAPI backend..."
+    if [ -f "$BACKEND_PID_FILE" ]; then
+        PID=$(cat "$BACKEND_PID_FILE")
+        # Kill the process group if possible to stop uvicorn and its workers
+        pkill -P $PID 2>/dev/null
+        kill $PID 2>/dev/null
+        rm "$BACKEND_PID_FILE"
+        echo "Backend stopped."
+    else
+        # If no PID file, let's try to kill uvicorn directly just in case
+        pkill -f "uvicorn backend.main:app" 2>/dev/null
+        echo "Backend stopped (or was not running)."
+    fi
+
+    echo "Stopping IoT Simulator..."
+    if [ -f "$SIMULATOR_PID_FILE" ]; then
+        PID=$(cat "$SIMULATOR_PID_FILE")
+        pkill -P $PID 2>/dev/null
+        kill $PID 2>/dev/null
+        rm "$SIMULATOR_PID_FILE"
+        echo "Simulator stopped."
+    else
+        pkill -f "python scripts/iot_simulator.py" 2>/dev/null
+        echo "Simulator stopped (or was not running)."
+    fi
+
+    echo "Stopping Docker services..."
+    docker-compose down
+}
+
+status() {
+    echo "--- Docker Services ---"
+    docker-compose ps
+    
+    echo -e "\n--- FIWARE Port Health Check ---"
+    declare -A SERVICES=(
+      ["Orion Context Broker"]="1026"
+      ["MongoDB"]="27017"
+      ["Mosquitto (MQTT)"]="1883"
+      ["IoT Agent JSON"]="4041"
+      ["CrateDB UI"]="4200"
+      ["QuantumLeap"]="8668"
+      ["Grafana"]="3000"
+    )
+ 
+    for SERVICE in "${!SERVICES[@]}"; do
+      PORT=${SERVICES[$SERVICE]}
+      if nc -z localhost $PORT 2>/dev/null; then
+        echo "✅ $SERVICE (Port $PORT)"
+      else
+        echo "❌ $SERVICE (Port $PORT) - Not responding"
+      fi
+    done
+    
+    echo -e "\n--- Python Services ---"
+    if [ -f "$BACKEND_PID_FILE" ]; then
+        PID=$(cat "$BACKEND_PID_FILE")
+        if ps -p $PID > /dev/null; then
+            echo "✅ Backend is RUNNING (PID: $PID)"
+        else
+            echo "❌ Backend is NOT running (stale PID file)"
+        fi
+    else
+        if pgrep -f "uvicorn backend.main:app" > /dev/null; then
+             echo "✅ Backend is RUNNING (Found via process list)"
+        else
+             echo "❌ Backend is NOT running"
+        fi
+    fi
+
+    if [ -f "$SIMULATOR_PID_FILE" ]; then
+        PID=$(cat "$SIMULATOR_PID_FILE")
+        if ps -p $PID > /dev/null; then
+            echo "✅ Simulator is RUNNING (PID: $PID)"
+        else
+            echo "❌ Simulator is NOT running (stale PID file)"
+        fi
+    else
+        if pgrep -f "python scripts/iot_simulator.py" > /dev/null; then
+             echo "✅ Simulator is RUNNING (Found via process list)"
+        else
+             echo "❌ Simulator is NOT running"
+        fi
+    fi
+
+    echo -e "\n--- Frontend Service ---"
+    if [ -f "$FRONTEND_PID_FILE" ]; then
+        PID=$(cat "$FRONTEND_PID_FILE")
+        if ps -p $PID > /dev/null; then
+            echo "✅ Frontend is RUNNING (PID: $PID, http://localhost:5173)"
+        else
+            echo "❌ Frontend is NOT running (stale PID file)"
+        fi
+    else
+        if pgrep -f "vite" > /dev/null; then
+             echo "✅ Frontend is RUNNING (Found via process list)"
+        else
+             echo "❌ Frontend is NOT running"
+        fi
+    fi
+}
+
+case "$1" in
+    start)
+        start
+        ;;
+    stop)
+        stop
+        ;;
+    status)
+        status
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status}"
+        exit 1
+esac
