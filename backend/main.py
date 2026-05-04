@@ -289,26 +289,26 @@ def chat_with_assistant(request: ChatRequest):
             response=result["response"],
             thinking_time=result["thinking_time"]
         )
-    except TimeoutError as e:
+    except TimeoutError:
         raise HTTPException(
             status_code=504,
-            detail=f"LM Studio request timed out: {str(e)}"
-        ) from e
+            detail="AI service timeout"
+        ) from None
     except ValueError as e:
         error_msg = str(e)
         if "Could not connect" in error_msg:
             raise HTTPException(
                 status_code=503,
-                detail=f"LM Studio service unavailable: {error_msg}"
+                detail="AI service unavailable"
             ) from e
         raise HTTPException(
             status_code=502,
-            detail=f"Error communicating with LM Studio: {error_msg}"
+            detail="AI service error"
         ) from e
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail=f"Unexpected error in chat service: {str(e)}"
+            detail="Unexpected error"
         ) from e
 
 

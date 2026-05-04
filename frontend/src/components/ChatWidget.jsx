@@ -76,16 +76,27 @@ function ChatWidget() {
 
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err) {
-      setError(
-        err.message ||
-        'No se pudo conectar con el asistente. Verifica que LM Studio esté en ejecución.'
-      );
+      let userFriendlyError = 'Error al procesar tu mensaje. Intenta de nuevo.';
+      
+      // Map error messages to user-friendly responses
+      const errMsg = err.message || '';
+      if (errMsg.includes('503') || errMsg.includes('unavailable')) {
+        userFriendlyError = 'El asistente de IA no está disponible en este momento. Inténtalo más tarde.';
+      } else if (errMsg.includes('504') || errMsg.includes('timeout')) {
+        userFriendlyError = 'La respuesta tardó demasiado. Por favor, intenta de nuevo.';
+      } else if (errMsg.includes('502') || errMsg.includes('Error')) {
+        userFriendlyError = 'Error al conectar con el asistente. Por favor, intenta de nuevo.';
+      } else if (errMsg.includes('500')) {
+        userFriendlyError = 'Error interno del servidor. Por favor, intenta de nuevo más tarde.';
+      }
+      
+      setError(userFriendlyError);
 
       // Add error message to chat
       const errorMessage = {
         id: `msg-${Date.now()}`,
         role: 'system',
-        content: `Error: ${err.message || 'No se pudo procesar tu mensaje'}`,
+        content: userFriendlyError,
         timestamp: new Date()
       };
       setMessages((prev) => [...prev, errorMessage]);
