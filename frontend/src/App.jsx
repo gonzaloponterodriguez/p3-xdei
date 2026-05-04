@@ -1,5 +1,6 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import Navbar from './components/Navbar';
+import ChatWidget from './components/ChatWidget';
 import MapView from './views/MapView';
 import ProfileView from './views/ProfileView';
 import CommunityView from './views/CommunityView';
@@ -19,6 +20,7 @@ function App() {
           </Routes>
         </main>
       </div>
+      <ChatWidget />
     </Router>
   );
 }

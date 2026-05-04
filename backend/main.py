@@ -5,12 +5,15 @@ import uuid
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from typing import Optional, Dict, Any
 
 from backend.ml_engine import find_affine_students, recommend_events_for_user, build_3d_social_hub
+from backend.chat_service import call_lm_studio, enrich_message_with_context
 
 app = FastAPI(title="SmartTourism Social Guide - API")
 
-# Initialize the sentence-transformers model once at startup and expose to ml_engine
+# Initialize the sentence-transformers model once at startup and expose to
+# ml_engine
 try:
     from sentence_transformers import SentenceTransformer
     # lightweight multilingual model for Spanish support
@@ -20,7 +23,8 @@ try:
     ml_engine_module.model = model
     print("Embedding model loaded: paraphrase-multilingual-MiniLM-L12-v2")
 except Exception as e:
-    # If model fails to load (offline, missing deps), continue but ml_engine will raise informative errors
+    # If model fails to load (offline, missing deps), continue but ml_engine
+    # will raise informative errors
     model = None
     print(f"Warning: Could not load embedding model: {e}")
 # Setup CORS
@@ -34,15 +38,31 @@ app.add_middleware(
 
 ORION_URL = os.getenv("ORION_URL", "http://localhost:1026")
 
+
 class CheckinRequest(BaseModel):
     tourist_id: str
     poi_id: str
+
+
+class ChatRequest(BaseModel):
+    message: str
+    user_id: Optional[str] = None
+    # 'user_profile', 'pois', 'events', 'recommendations', 'matches'
+    context_type: Optional[str] = None
+    context_data: Optional[Dict[str, Any]] = None
+
+
+class ChatResponse(BaseModel):
+    response: str
+    thinking_time: float
+
 
 FIWARE_HEADERS = {
     "fiware-service": "smarttourism",
     "fiware-servicepath": "/",
     "Accept": "application/json"
 }
+
 
 def get_entities_by_type(entity_type: str):
     """Fetches ALL entities of a given type from Orion using pagination (limit/offset)."""
@@ -70,20 +90,24 @@ def get_entities_by_type(entity_type: str):
         print(f"Error connecting to Orion: {e}")
     return all_entities
 
+
 @app.get("/pois")
 def get_pois():
     """Obtiene el estado actual de los POIs (Museum, Beach, PointOfInterest) desde Orion."""
     pois = []
-    # Orion limits results by default, ideally we would use pagination but this is a starting point
+    # Orion limits results by default, ideally we would use pagination but
+    # this is a starting point
     for etype in ["PointOfInterest", "Museum", "Beach", "Plaza", "Stadium"]:
         pois.extend(get_entities_by_type(etype))
     return {"pois": pois}
+
 
 @app.get("/events")
 def get_events():
     """Obtiene los eventos activos desde Orion."""
     events = get_entities_by_type("Event")
     return {"events": events}
+
 
 @app.post("/tourist/checkin")
 def tourist_checkin(request: CheckinRequest):
@@ -92,7 +116,7 @@ def tourist_checkin(request: CheckinRequest):
     Debe crear/actualizar un ConsumptionBehavior y un TouristTrip en Orion.
     """
     timestamp = datetime.datetime.utcnow().isoformat() + "Z"
-    
+
     # 1. Create ConsumptionBehavior
     consumption_id = f"urn:ngsi-ld:ConsumptionBehavior:{uuid.uuid4()}"
     consumption_payload = {
@@ -111,7 +135,7 @@ def tourist_checkin(request: CheckinRequest):
             "value": timestamp
         }
     }
-    
+
     # 2. Create TouristTrip
     trip_id = f"urn:ngsi-ld:TouristTrip:{uuid.uuid4()}"
     trip_payload = {
@@ -130,17 +154,17 @@ def tourist_checkin(request: CheckinRequest):
             "value": timestamp
         }
     }
-    
+
     # Send to Orion using batch update to append the entities
     batch_payload = {
         "actionType": "append",
         "entities": [consumption_payload, trip_payload]
     }
-    
+
     try:
         post_headers = FIWARE_HEADERS.copy()
         post_headers["Content-Type"] = "application/json"
-        
+
         response = requests.post(
             f"{ORION_URL}/v2/op/update",
             json=batch_payload,
@@ -148,9 +172,15 @@ def tourist_checkin(request: CheckinRequest):
         )
         response.raise_for_status()
     except requests.RequestException as e:
-        raise HTTPException(status_code=500, detail=f"Failed to communicate with Orion: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to communicate with Orion: {
+                str(e)}")
 
-    return {"message": "Check-in successful", "consumption_id": consumption_id, "trip_id": trip_id}
+    return {
+        "message": "Check-in successful",
+        "consumption_id": consumption_id,
+        "trip_id": trip_id}
 
 
 @app.get("/match/{user_id}")
@@ -161,7 +191,8 @@ def get_student_matches(user_id: str, limit: int = 5):
 
     profiles = get_entities_by_type("TouristProfile")
     try:
-        return find_affine_students(user_id=user_id, profiles=profiles, limit=limit)
+        return find_affine_students(
+            user_id=user_id, profiles=profiles, limit=limit)
     except ValueError as e:
         detail = str(e)
         if "not found" in detail.lower():
@@ -182,12 +213,18 @@ def get_recommended_events(user_id: str, limit: int = 10):
         pois.extend(get_entities_by_type(etype))
 
     try:
-        return recommend_events_for_user(user_id=user_id, profiles=profiles, events=events, pois=pois, limit=limit)
+        return recommend_events_for_user(
+            user_id=user_id,
+            profiles=profiles,
+            events=events,
+            pois=pois,
+            limit=limit)
     except ValueError as e:
         detail = str(e)
         if "not found" in detail.lower():
             raise HTTPException(status_code=404, detail=detail) from e
         raise HTTPException(status_code=400, detail=detail) from e
+
 
 @app.get("/3d-social-hub/{user_id}")
 def get_3d_social_hub(user_id: str):
@@ -199,12 +236,80 @@ def get_3d_social_hub(user_id: str):
         pois.extend(get_entities_by_type(etype))
 
     try:
-        return build_3d_social_hub(user_id=user_id, profiles=profiles, events=events, pois=pois)
+        return build_3d_social_hub(
+            user_id=user_id,
+            profiles=profiles,
+            events=events,
+            pois=pois)
     except ValueError as e:
         detail = str(e)
         if "not found" in detail.lower():
             raise HTTPException(status_code=404, detail=detail) from e
         raise HTTPException(status_code=400, detail=detail) from e
+
+
+@app.post("/api/chat")
+def chat_with_assistant(request: ChatRequest):
+    """
+    Chat endpoint that connects to LM Studio running locally via OpenAI-compatible API.
+
+    Request body:
+    - message: str, the user's query/message
+    - user_id: Optional[str], if provided, can be used to enrich context
+    - context_type: Optional[str], type of context ('user_profile', 'pois', 'events', 'recommendations', 'matches')
+    - context_data: Optional[dict], additional context data to enrich the response
+
+    Returns:
+    - response: str, the assistant's reply
+    - thinking_time: float, seconds taken to generate response
+    """
+    # Validate input
+    if not request.message or not request.message.strip():
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+
+    if len(request.message) > 5000:
+        raise HTTPException(
+            status_code=400,
+            detail="Message is too long (max 5000 characters)")
+
+    # Build conversation with optional context enrichment
+    user_message = enrich_message_with_context(
+        request.message,
+        context_type=request.context_type,
+        context_data=request.context_data
+    )
+
+    messages = [
+        {"role": "user", "content": user_message}
+    ]
+
+    try:
+        result = call_lm_studio(messages)
+        return ChatResponse(
+            response=result["response"],
+            thinking_time=result["thinking_time"]
+        )
+    except TimeoutError as e:
+        raise HTTPException(
+            status_code=504,
+            detail=f"LM Studio request timed out: {str(e)}"
+        ) from e
+    except ValueError as e:
+        error_msg = str(e)
+        if "Could not connect" in error_msg:
+            raise HTTPException(
+                status_code=503,
+                detail=f"LM Studio service unavailable: {error_msg}"
+            ) from e
+        raise HTTPException(
+            status_code=502,
+            detail=f"Error communicating with LM Studio: {error_msg}"
+        ) from e
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error in chat service: {str(e)}"
+        ) from e
 
 
 if __name__ == "__main__":
