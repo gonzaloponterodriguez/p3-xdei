@@ -65,6 +65,22 @@ def get_lm_studio_model(timeout: int = 5) -> str:
     return _cached_model_name
 
 
+def extract_lm_studio_message(response_json: dict) -> str:
+    """
+    Extracts the assistant message from LM Studio /api/v1/chat response.
+    The response contains an 'output' array with typed blocks.
+    We want the block with type == 'message', ignoring 'reasoning' blocks.
+    """
+    output_blocks = response_json.get("output", [])
+    for block in output_blocks:
+        if block.get("type") == "message":
+            return block.get("content", "").strip()
+    # Fallback: return last block's content if no 'message' type found
+    if output_blocks:
+        return output_blocks[-1].get("content", "").strip()
+    raise ValueError(f"Unexpected LM Studio response format: {response_json}")
+
+
 def call_lm_studio(
     messages: List[Dict[str, str]],
     temperature: float = 0.7,
@@ -133,13 +149,17 @@ def call_lm_studio(
             response.raise_for_status()
 
         data = response.json()
-        _log_info(f"LM Studio raw response: {str(data)[:200]}...")
+        _log_info(f"LM Studio raw response: {str(data)[:300]}...")
 
-        # LM Studio /api/v1/chat response structure: {"content": "...", ...}
-        message_content = data.get("content", "")
-        if not message_content.strip():
-            _log_error(f"LM Studio returned empty content. Full response: {data}")
-            raise ValueError("LM Studio returned empty response")
+        try:
+            message_content = extract_lm_studio_message(data)
+        except ValueError:
+            _log_error(f"Unexpected LM Studio response format. Full response: {data}")
+            raise ValueError(f"Unexpected LM Studio response format: {data}")
+
+        if not message_content:
+            _log_error(f"LM Studio returned empty message content. Full response: {data}")
+            raise ValueError("LM Studio returned empty message content")
 
         thinking_time = time.time() - start_time
         _log_info(f"Successfully got response from LM Studio in {thinking_time:.2f}s: {message_content[:100]}...")

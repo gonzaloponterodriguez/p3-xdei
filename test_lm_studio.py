@@ -115,13 +115,17 @@ def test_direct_chat():
 
         if response.status_code == 200:
             data = response.json()
-            message = data.get("content", "")
+            output_blocks = data.get("output", [])
+            message = next(
+                (b.get("content", "") for b in output_blocks if b.get("type") == "message"),
+                output_blocks[-1].get("content", "") if output_blocks else ""
+            )
             if message.strip():
                 print(f"✓ Got response in {elapsed:.2f}s:")
                 print(f"  {message[:200]}")
                 return True
             else:
-                print(f"✗ LM Studio returned empty content. Full response: {data}")
+                print(f"✗ LM Studio returned empty message. Full response: {data}")
                 return False
         else:
             print(f"✗ HTTP {response.status_code}: {response.text[:200]}")

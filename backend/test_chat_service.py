@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch, MagicMock
 from backend.chat_service import (
     call_lm_studio,
     get_lm_studio_model,
+    extract_lm_studio_message,
     build_user_context_prompt,
     enrich_message_with_context
 )
@@ -24,6 +25,18 @@ def _make_models_response(model_id: str = "test-model") -> Mock:
     return mock_resp
 
 
+def _make_chat_response(content: str = "Test response", include_reasoning: bool = False) -> Mock:
+    """Helper that returns a mock POST /api/v1/chat response in the real LM Studio format."""
+    output = []
+    if include_reasoning:
+        output.append({"type": "reasoning", "content": "Some internal reasoning step."})
+    output.append({"type": "message", "content": content})
+    mock_resp = Mock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"model_instance_id": "test-model", "output": output}
+    return mock_resp
+
+
 class TestCallLMStudio:
     """Tests for call_lm_studio function."""
 
@@ -36,14 +49,9 @@ class TestCallLMStudio:
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
     def test_successful_response(self, mock_post, mock_get, mock_log_error, mock_log_info):
-        """Test successful chat completion with /api/v1/chat endpoint."""
+        """Test successful chat completion with real LM Studio output[] format."""
         mock_get.return_value = _make_models_response()
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "content": "This is a test response from LM Studio."
-        }
-        mock_post.return_value = mock_response
+        mock_post.return_value = _make_chat_response("This is a test response from LM Studio.")
 
         messages = [{"role": "user", "content": "Hello"}]
         result = call_lm_studio(messages)
@@ -58,19 +66,13 @@ class TestCallLMStudio:
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
     def test_system_message_prepended(self, mock_post, mock_get, mock_log_error, mock_log_info):
-        """Test that system prompt is used from the API request."""
+        """Test that system_prompt and input are sent in the payload."""
         mock_get.return_value = _make_models_response()
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "content": "Response"
-        }
-        mock_post.return_value = mock_response
+        mock_post.return_value = _make_chat_response("Response")
 
         messages = [{"role": "user", "content": "Hi"}]
         call_lm_studio(messages)
 
-        # Check that system_prompt and input were sent in the payload
         call_args = mock_post.call_args[1]["json"]
         assert "system_prompt" in call_args
         assert "input" in call_args
@@ -84,10 +86,8 @@ class TestCallLMStudio:
         mock_get.return_value = _make_models_response()
         mock_post.side_effect = requests.exceptions.ConnectionError("Connection refused")
 
-        messages = [{"role": "user", "content": "Hi"}]
-
         with pytest.raises(ValueError, match="Could not connect"):
-            call_lm_studio(messages)
+            call_lm_studio([{"role": "user", "content": "Hi"}])
 
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
@@ -97,80 +97,96 @@ class TestCallLMStudio:
         mock_get.return_value = _make_models_response()
         mock_post.side_effect = requests.exceptions.Timeout("Request timed out")
 
-        messages = [{"role": "user", "content": "Hi"}]
-
         with pytest.raises(TimeoutError):
-            call_lm_studio(messages, timeout=5)
+            call_lm_studio([{"role": "user", "content": "Hi"}], timeout=5)
 
     @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_empty_response_content(self, mock_post, mock_get, mock_log_error):
-        """Test error when LM Studio returns empty content."""
+    def test_empty_message_content(self, mock_post, mock_get, mock_log_error):
+        """Test error when message block has empty content."""
         mock_get.return_value = _make_models_response()
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"content": ""}
-        mock_post.return_value = mock_response
-
-        messages = [{"role": "user", "content": "Hi"}]
+        mock_post.return_value = _make_chat_response("")
 
         with pytest.raises(ValueError, match="empty"):
-            call_lm_studio(messages)
+            call_lm_studio([{"role": "user", "content": "Hi"}])
 
     @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_missing_content_field(self, mock_post, mock_get, mock_log_error):
-        """Test error when LM Studio response is missing content field."""
+    def test_empty_output_array_raises(self, mock_post, mock_get, mock_log_error):
+        """Test error when output array is empty (no blocks at all)."""
         mock_get.return_value = _make_models_response()
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {}  # Missing "content" field
-        mock_post.return_value = mock_response
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"model_instance_id": "test-model", "output": []}
+        mock_post.return_value = mock_resp
 
-        messages = [{"role": "user", "content": "Hi"}]
-
-        with pytest.raises(ValueError, match="empty"):
-            call_lm_studio(messages)
+        with pytest.raises(ValueError, match="Unexpected"):
+            call_lm_studio([{"role": "user", "content": "Hi"}])
 
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
     def test_invalid_json_response(self, mock_post, mock_get):
         """Test error when LM Studio returns invalid JSON."""
         mock_get.return_value = _make_models_response()
-        mock_response = Mock()
-        mock_response.json.side_effect = json.JSONDecodeError("Invalid JSON", "", 0)
-        mock_post.return_value = mock_response
-
-        messages = [{"role": "user", "content": "Hi"}]
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.side_effect = json.JSONDecodeError("Invalid JSON", "", 0)
+        mock_post.return_value = mock_resp
 
         with pytest.raises(ValueError):
-            call_lm_studio(messages)
+            call_lm_studio([{"role": "user", "content": "Hi"}])
 
     @patch('backend.chat_service._log_info')
     @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
     def test_custom_parameters_accepted(self, mock_post, mock_get, mock_log_error, mock_log_info):
-        """Test that custom parameters are accepted (even if not used in current API)."""
+        """Test that extra call parameters are forwarded correctly."""
         mock_get.return_value = _make_models_response()
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "content": "Response"
-        }
-        mock_post.return_value = mock_response
+        mock_post.return_value = _make_chat_response("Response")
 
-        messages = [{"role": "user", "content": "Hi"}]
-        result = call_lm_studio(messages, temperature=0.5, max_tokens=100)
+        result = call_lm_studio([{"role": "user", "content": "Hi"}], temperature=0.5, max_tokens=100)
 
-        # Verify the call succeeds with extra parameters
         assert result["response"] == "Response"
         call_args = mock_post.call_args[1]["json"]
         assert call_args["model"] is not None
         assert call_args["system_prompt"] is not None
         assert call_args["input"] == "Hi"
+
+    @patch('backend.chat_service._log_info')
+    @patch('backend.chat_service._log_error')
+    @patch('backend.chat_service.requests.get')
+    @patch('backend.chat_service.requests.post')
+    def test_reasoning_block_excluded(self, mock_post, mock_get, mock_log_error, mock_log_info):
+        """Test that reasoning block is ignored and only message content is returned."""
+        mock_get.return_value = _make_models_response()
+        mock_post.return_value = _make_chat_response("Hello!", include_reasoning=True)
+
+        result = call_lm_studio([{"role": "user", "content": "Hi"}])
+
+        assert result["response"] == "Hello!"
+        assert "reasoning" not in result["response"].lower()
+
+    @patch('backend.chat_service._log_info')
+    @patch('backend.chat_service._log_error')
+    @patch('backend.chat_service.requests.get')
+    @patch('backend.chat_service.requests.post')
+    def test_fallback_to_last_block(self, mock_post, mock_get, mock_log_error, mock_log_info):
+        """Test fallback to last block content when no 'message' type block exists."""
+        mock_get.return_value = _make_models_response()
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "model_instance_id": "test-model",
+            "output": [{"type": "reasoning", "content": "Fallback content"}]
+        }
+        mock_post.return_value = mock_resp
+
+        result = call_lm_studio([{"role": "user", "content": "Hi"}])
+
+        assert result["response"] == "Fallback content"
 
 
 class TestGetLMStudioModel:
