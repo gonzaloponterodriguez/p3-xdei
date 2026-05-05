@@ -135,6 +135,12 @@ stop() {
 
     echo "Stopping Docker services..."
     docker-compose down
+
+    echo "Cleaning up provisioning flag..."
+    if [ -f ".national_data_provisioned" ]; then
+        rm ".national_data_provisioned"
+        echo "Provisioning flag removed. Next start will re-bootstrap national data."
+    fi
 }
 
 status() {
