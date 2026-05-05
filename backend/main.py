@@ -318,11 +318,8 @@ def diagnostic():
     Diagnostic endpoint to check LM Studio connectivity and system status.
     Returns JSON with status information.
     """
-    import socket
     import sys
-    from backend.chat_service import LM_STUDIO_URL, LM_STUDIO_CHAT_ENDPOINT
-    
-    LM_STUDIO_MODELS = f"{LM_STUDIO_URL}/v1/models"
+    from backend.chat_service import LM_STUDIO_URL, LM_STUDIO_CHAT_ENDPOINT, LM_STUDIO_MODELS_ENDPOINT
     
     diagnostic_info = {
         "backend": {
@@ -332,7 +329,7 @@ def diagnostic():
         "lm_studio": {
             "configured_url": LM_STUDIO_URL,
             "chat_endpoint": LM_STUDIO_CHAT_ENDPOINT,
-            "models_endpoint": LM_STUDIO_MODELS,
+            "models_endpoint": LM_STUDIO_MODELS_ENDPOINT,
             "connectivity": "unknown",
             "model_available": "unknown",
             "model_name": None,
@@ -342,7 +339,7 @@ def diagnostic():
     
     # Test LM Studio connectivity
     try:
-        response = requests.get(f"{LM_STUDIO_URL}/v1/models", timeout=5)
+        response = requests.get(LM_STUDIO_MODELS_ENDPOINT, timeout=5)
         if response.status_code == 200:
             diagnostic_info["lm_studio"]["connectivity"] = "ok"
             data = response.json()

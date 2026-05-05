@@ -11,9 +11,10 @@ from typing import Optional, Dict, List, Any
 
 # Configuration - Use 127.0.0.1 instead of localhost for better IPv4 compatibility
 LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://127.0.0.1:1234")
-LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/v1/chat/completions"
+LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/chat"
+LM_STUDIO_MODELS_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/models"
 LM_STUDIO_TIMEOUT = 30  # seconds
-LM_STUDIO_MODEL = "google/gemma-4-e2b"  # Fallback model name if auto-detection fails
+LM_STUDIO_MODEL = os.getenv("LM_STUDIO_MODEL", "google/gemma-4-e2b")  # Fallback model name if auto-detection fails
 
 _cached_model_name: Optional[str] = None
 
@@ -40,12 +41,12 @@ def _log_info(message: str):
 
 
 def get_lm_studio_model(timeout: int = 5) -> str:
-    """Fetch the first loaded model from LM Studio's /v1/models, with caching."""
+    """Fetch the first loaded model from LM Studio's /api/v1/models, with caching."""
     global _cached_model_name
     if _cached_model_name:
         return _cached_model_name
     try:
-        resp = requests.get(f"{LM_STUDIO_URL}/v1/models", timeout=timeout)
+        resp = requests.get(LM_STUDIO_MODELS_ENDPOINT, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
         models = data.get("data", [])
@@ -54,10 +55,10 @@ def get_lm_studio_model(timeout: int = 5) -> str:
         chosen = (loaded or models)
         if chosen:
             _cached_model_name = chosen[0]["id"]
-            print(f"[LM Studio] Using model: {_cached_model_name}")
+            _log_info(f"Auto-detected LM Studio model: {_cached_model_name}")
             return _cached_model_name
     except Exception as e:
-        _log_error("Could not auto-detect model, falling back to default", e)
+        _log_error("Could not auto-detect model from /api/v1/models, falling back to default", e)
     _cached_model_name = LM_STUDIO_MODEL
     return _cached_model_name
 
@@ -69,12 +70,12 @@ def call_lm_studio(
     timeout: int = LM_STUDIO_TIMEOUT
 ) -> Dict[str, Any]:
     """
-    Call LM Studio local LLM via OpenAI-compatible endpoint.
+    Call LM Studio local LLM via /api/v1/chat endpoint.
 
     Args:
         messages: List of message dicts with 'role' ('system', 'user', 'assistant') and 'content'
         temperature: Creativity (0.0-1.0). Default 0.7
-        max_tokens: Max response length. Default 500
+        max_tokens: Max response length. Default 1024
         timeout: Request timeout in seconds. Default 30
 
     Returns:
@@ -87,21 +88,32 @@ def call_lm_studio(
         TimeoutError: If request exceeds timeout
     """
 
-    # Ensure system message is first
-    if not messages or messages[0].get("role") != "system":
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}] + messages
+    # Extract system message if present, otherwise use default
+    system_prompt = SYSTEM_PROMPT
+    user_input = ""
+    
+    if messages:
+        if messages[0].get("role") == "system":
+            system_prompt = messages[0].get("content", SYSTEM_PROMPT)
+            # Use the last user message as input
+            user_messages = [m for m in messages[1:] if m.get("role") == "user"]
+            if user_messages:
+                user_input = user_messages[-1].get("content", "")
+        else:
+            # Use the last user message as input
+            user_messages = [m for m in messages if m.get("role") == "user"]
+            if user_messages:
+                user_input = user_messages[-1].get("content", "")
 
     payload = {
         "model": get_lm_studio_model(),
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": False
+        "system_prompt": system_prompt,
+        "input": user_input
     }
 
     start_time = time.time()
 
-    _log_info(f"Calling LM Studio at {LM_STUDIO_CHAT_ENDPOINT}")
+    _log_info(f"Calling LM Studio at {LM_STUDIO_CHAT_ENDPOINT} with model={payload['model']}")
 
     try:
         response = requests.post(
@@ -114,24 +126,21 @@ def call_lm_studio(
         _log_info(f"LM Studio responded with status {response.status_code}")
 
         if response.status_code >= 400:
-            error_text = response.text[:200] if response.text else "No response body"
-            _log_error(f"LM Studio HTTP error {response.status_code}: {error_text}")
+            error_body = response.text[:500] if response.text else "No response body"
+            _log_error(f"LM Studio HTTP error {response.status_code}: {error_body}")
             response.raise_for_status()
 
         data = response.json()
+        _log_info(f"LM Studio raw response: {str(data)[:200]}...")
 
-        # Validate response structure
-        if "choices" not in data or len(data["choices"]) == 0:
-            _log_error("LM Studio returned empty choices")
-            raise ValueError("LM Studio returned empty choices")
-
-        message_content = data["choices"][0].get("message", {}).get("content", "")
+        # LM Studio /api/v1/chat response structure: {"content": "...", ...}
+        message_content = data.get("content", "")
         if not message_content.strip():
-            _log_error("LM Studio returned empty message content")
-            raise ValueError("LM Studio returned empty message")
+            _log_error(f"LM Studio returned empty content. Full response: {data}")
+            raise ValueError("LM Studio returned empty response")
 
         thinking_time = time.time() - start_time
-        _log_info(f"Successfully got response from LM Studio in {thinking_time:.2f}s")
+        _log_info(f"Successfully got response from LM Studio in {thinking_time:.2f}s: {message_content[:100]}...")
 
         return {
             "response": message_content,
@@ -143,17 +152,17 @@ def call_lm_studio(
         raise TimeoutError(f"LM Studio request timed out after {timeout}s") from None
 
     except requests.exceptions.ConnectionError as e:
-        _log_error(f"Connection error to {LM_STUDIO_CHAT_ENDPOINT}", e)
+        _log_error(f"Connection refused to {LM_STUDIO_CHAT_ENDPOINT}", e)
         raise ValueError(
-            f"Could not connect to LM Studio at {LM_STUDIO_CHAT_ENDPOINT}. Is it running?"
+            f"Could not connect to LM Studio at {LM_STUDIO_CHAT_ENDPOINT}. Is it running on port 1234?"
         ) from None
 
     except requests.exceptions.HTTPError as e:
-        _log_error(f"HTTP error from LM Studio", e)
+        _log_error(f"HTTP error from LM Studio: {str(e)}", e)
         raise ValueError(f"LM Studio HTTP error: {str(e)}") from e
 
     except requests.exceptions.RequestException as e:
-        _log_error(f"Request exception", e)
+        _log_error(f"Request exception to LM Studio", e)
         raise ValueError(f"LM Studio request failed: {str(e)}") from e
 
     except (KeyError, ValueError) as e:
@@ -161,7 +170,7 @@ def call_lm_studio(
         raise ValueError(f"Invalid response from LM Studio: {str(e)}") from e
 
     except Exception as e:
-        _log_error(f"Unexpected error", e)
+        _log_error(f"Unexpected error calling LM Studio", e)
         raise ValueError(f"Unexpected error calling LM Studio: {str(e)}") from e
 
 

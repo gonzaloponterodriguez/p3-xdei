@@ -7,8 +7,10 @@ Shows LM Studio connectivity status in a clear format
 import requests
 import json
 import sys
+import os
 
 BACKEND_URL = "http://localhost:8000"
+LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://127.0.0.1:1234")
 
 print("\n" + "="*70)
 print("  Backend Diagnostic Check")

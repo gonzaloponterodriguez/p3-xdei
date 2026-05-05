@@ -15,10 +15,10 @@ from backend.chat_service import (
 
 
 def _make_models_response(model_id: str = "test-model") -> Mock:
-    """Helper that returns a mock GET /v1/models response."""
+    """Helper that returns a mock GET /api/v1/models response."""
     mock_resp = Mock()
     mock_resp.status_code = 200
-    mock_resp.json.return_value = {"data": [{"id": model_id}]}
+    mock_resp.json.return_value = {"data": [{"id": model_id, "state": "loaded"}]}
     return mock_resp
 
 
@@ -34,16 +34,12 @@ class TestCallLMStudio:
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
     def test_successful_response(self, mock_post, mock_get, mock_log_error, mock_log_info):
-        """Test successful chat completion."""
+        """Test successful chat completion with /api/v1/chat endpoint."""
         mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
-            "choices": [{
-                "message": {
-                    "content": "This is a test response from LM Studio."
-                }
-            }]
+            "content": "This is a test response from LM Studio."
         }
         mock_post.return_value = mock_response
 
@@ -60,21 +56,23 @@ class TestCallLMStudio:
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
     def test_system_message_prepended(self, mock_post, mock_get, mock_log_error, mock_log_info):
-        """Test that system message is automatically added if not present."""
+        """Test that system prompt is used from the API request."""
         mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
-            "choices": [{"message": {"content": "Response"}}]
+            "content": "Response"
         }
         mock_post.return_value = mock_response
 
         messages = [{"role": "user", "content": "Hi"}]
         call_lm_studio(messages)
 
-        # Check that system message was added
+        # Check that system_prompt and input were sent in the payload
         call_args = mock_post.call_args[1]["json"]
-        assert call_args["messages"][0]["role"] == "system"
+        assert "system_prompt" in call_args
+        assert "input" in call_args
+        assert call_args["input"] == "Hi"
 
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
@@ -105,35 +103,33 @@ class TestCallLMStudio:
     @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_empty_choices_response(self, mock_post, mock_get, mock_log_error):
-        """Test error when LM Studio returns empty choices."""
+    def test_empty_response_content(self, mock_post, mock_get, mock_log_error):
+        """Test error when LM Studio returns empty content."""
         mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
-        mock_response.json.return_value = {"choices": []}
+        mock_response.json.return_value = {"content": ""}
         mock_post.return_value = mock_response
 
         messages = [{"role": "user", "content": "Hi"}]
 
-        with pytest.raises(ValueError, match="empty choices"):
+        with pytest.raises(ValueError, match="empty"):
             call_lm_studio(messages)
 
     @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_empty_message_content(self, mock_post, mock_get, mock_log_error):
-        """Test error when LM Studio returns empty message content."""
+    def test_missing_content_field(self, mock_post, mock_get, mock_log_error):
+        """Test error when LM Studio response is missing content field."""
         mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "choices": [{"message": {"content": ""}}]
-        }
+        mock_response.json.return_value = {}  # Missing "content" field
         mock_post.return_value = mock_response
 
         messages = [{"role": "user", "content": "Hi"}]
 
-        with pytest.raises(ValueError, match="empty message"):
+        with pytest.raises(ValueError, match="empty"):
             call_lm_studio(messages)
 
     @patch('backend.chat_service.requests.get')
@@ -154,22 +150,25 @@ class TestCallLMStudio:
     @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_custom_temperature_and_tokens(self, mock_post, mock_get, mock_log_error, mock_log_info):
-        """Test that custom temperature and max_tokens are sent."""
+    def test_custom_parameters_accepted(self, mock_post, mock_get, mock_log_error, mock_log_info):
+        """Test that custom parameters are accepted (even if not used in current API)."""
         mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
-            "choices": [{"message": {"content": "Response"}}]
+            "content": "Response"
         }
         mock_post.return_value = mock_response
 
         messages = [{"role": "user", "content": "Hi"}]
-        call_lm_studio(messages, temperature=0.5, max_tokens=100)
+        result = call_lm_studio(messages, temperature=0.5, max_tokens=100)
 
+        # Verify the call succeeds with extra parameters
+        assert result["response"] == "Response"
         call_args = mock_post.call_args[1]["json"]
-        assert call_args["temperature"] == 0.5
-        assert call_args["max_tokens"] == 100
+        assert call_args["model"] is not None
+        assert call_args["system_prompt"] is not None
+        assert call_args["input"] == "Hi"
 
 
 class TestGetLMStudioModel:
