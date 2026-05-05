@@ -49,12 +49,12 @@ def get_lm_studio_model(timeout: int = 5) -> str:
         resp = requests.get(LM_STUDIO_MODELS_ENDPOINT, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
-        models = data.get("data", [])
-        # Prefer models explicitly marked as loaded; fall back to the first entry
-        loaded = [m for m in models if m.get("state") == "loaded"]
-        chosen = (loaded or models)
+        models = data.get("models", [])
+        # Prefer models with loaded instances; fall back to the first entry
+        loaded = [m for m in models if m.get("loaded_instances")]
+        chosen = loaded or models
         if chosen:
-            _cached_model_name = chosen[0]["id"]
+            _cached_model_name = chosen[0]["key"]
             _log_info(f"Auto-detected LM Studio model: {_cached_model_name}")
             return _cached_model_name
     except Exception as e:

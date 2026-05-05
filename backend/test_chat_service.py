@@ -18,7 +18,9 @@ def _make_models_response(model_id: str = "test-model") -> Mock:
     """Helper that returns a mock GET /api/v1/models response."""
     mock_resp = Mock()
     mock_resp.status_code = 200
-    mock_resp.json.return_value = {"data": [{"id": model_id, "state": "loaded"}]}
+    mock_resp.json.return_value = {
+        "models": [{"key": model_id, "loaded_instances": [{"id": model_id}]}]
+    }
     return mock_resp
 
 
@@ -208,7 +210,7 @@ class TestGetLMStudioModel:
         """Test fallback when /v1/models returns an empty list."""
         mock_resp = Mock()
         mock_resp.status_code = 200
-        mock_resp.json.return_value = {"data": []}
+        mock_resp.json.return_value = {"models": []}
         mock_get.return_value = mock_resp
         result = get_lm_studio_model()
         assert result == "google/gemma-4-e2b"

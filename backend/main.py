@@ -343,10 +343,12 @@ def diagnostic():
         if response.status_code == 200:
             diagnostic_info["lm_studio"]["connectivity"] = "ok"
             data = response.json()
-            models = data.get("data", [])
-            if models:
+            models = data.get("models", [])
+            loaded = [m for m in models if m.get("loaded_instances")]
+            active = loaded[0] if loaded else (models[0] if models else None)
+            if active:
                 diagnostic_info["lm_studio"]["model_available"] = "yes"
-                diagnostic_info["lm_studio"]["model_name"] = models[0].get("id")
+                diagnostic_info["lm_studio"]["model_name"] = active.get("key")
             else:
                 diagnostic_info["lm_studio"]["model_available"] = "no"
                 diagnostic_info["lm_studio"]["error"] = "No models loaded in LM Studio"
