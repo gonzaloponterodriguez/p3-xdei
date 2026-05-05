@@ -4,22 +4,38 @@ Unit tests for chat_service module.
 
 import pytest
 import json
+import backend.chat_service as chat_service_module
 from unittest.mock import Mock, patch, MagicMock
 from backend.chat_service import (
     call_lm_studio,
+    get_lm_studio_model,
     build_user_context_prompt,
     enrich_message_with_context
 )
 
 
+def _make_models_response(model_id: str = "test-model") -> Mock:
+    """Helper that returns a mock GET /v1/models response."""
+    mock_resp = Mock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"data": [{"id": model_id}]}
+    return mock_resp
+
+
 class TestCallLMStudio:
     """Tests for call_lm_studio function."""
-    
+
+    def setup_method(self):
+        """Reset cached model name before each test."""
+        chat_service_module._cached_model_name = None
+
     @patch('backend.chat_service._log_info')
     @patch('backend.chat_service._log_error')
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_successful_response(self, mock_post, mock_log_error, mock_log_info):
+    def test_successful_response(self, mock_post, mock_get, mock_log_error, mock_log_info):
         """Test successful chat completion."""
+        mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
@@ -30,116 +46,173 @@ class TestCallLMStudio:
             }]
         }
         mock_post.return_value = mock_response
-        
+
         messages = [{"role": "user", "content": "Hello"}]
         result = call_lm_studio(messages)
-        
+
         assert result["response"] == "This is a test response from LM Studio."
         assert "thinking_time" in result
         assert result["thinking_time"] >= 0
         mock_post.assert_called_once()
-    
+
     @patch('backend.chat_service._log_info')
     @patch('backend.chat_service._log_error')
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_system_message_prepended(self, mock_post, mock_log_error, mock_log_info):
+    def test_system_message_prepended(self, mock_post, mock_get, mock_log_error, mock_log_info):
         """Test that system message is automatically added if not present."""
+        mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "choices": [{"message": {"content": "Response"}}]
         }
         mock_post.return_value = mock_response
-        
+
         messages = [{"role": "user", "content": "Hi"}]
         call_lm_studio(messages)
-        
+
         # Check that system message was added
         call_args = mock_post.call_args[1]["json"]
         assert call_args["messages"][0]["role"] == "system"
-    
+
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_connection_error(self, mock_post):
+    def test_connection_error(self, mock_post, mock_get):
         """Test error when LM Studio is unreachable."""
         import requests
+        mock_get.return_value = _make_models_response()
         mock_post.side_effect = requests.exceptions.ConnectionError("Connection refused")
-        
+
         messages = [{"role": "user", "content": "Hi"}]
-        
+
         with pytest.raises(ValueError, match="Could not connect"):
             call_lm_studio(messages)
-    
+
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_timeout_error(self, mock_post):
+    def test_timeout_error(self, mock_post, mock_get):
         """Test timeout when LM Studio doesn't respond in time."""
         import requests
+        mock_get.return_value = _make_models_response()
         mock_post.side_effect = requests.exceptions.Timeout("Request timed out")
-        
+
         messages = [{"role": "user", "content": "Hi"}]
-        
+
         with pytest.raises(TimeoutError):
             call_lm_studio(messages, timeout=5)
-    
+
     @patch('backend.chat_service._log_error')
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_empty_choices_response(self, mock_post, mock_log_error):
+    def test_empty_choices_response(self, mock_post, mock_get, mock_log_error):
         """Test error when LM Studio returns empty choices."""
+        mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {"choices": []}
         mock_post.return_value = mock_response
-        
+
         messages = [{"role": "user", "content": "Hi"}]
-        
+
         with pytest.raises(ValueError, match="empty choices"):
             call_lm_studio(messages)
-    
+
     @patch('backend.chat_service._log_error')
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_empty_message_content(self, mock_post, mock_log_error):
+    def test_empty_message_content(self, mock_post, mock_get, mock_log_error):
         """Test error when LM Studio returns empty message content."""
+        mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "choices": [{"message": {"content": ""}}]
         }
         mock_post.return_value = mock_response
-        
+
         messages = [{"role": "user", "content": "Hi"}]
-        
+
         with pytest.raises(ValueError, match="empty message"):
             call_lm_studio(messages)
-    
+
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_invalid_json_response(self, mock_post):
+    def test_invalid_json_response(self, mock_post, mock_get):
         """Test error when LM Studio returns invalid JSON."""
+        mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.json.side_effect = json.JSONDecodeError("Invalid JSON", "", 0)
         mock_post.return_value = mock_response
-        
+
         messages = [{"role": "user", "content": "Hi"}]
-        
+
         with pytest.raises(ValueError):
             call_lm_studio(messages)
-    
+
     @patch('backend.chat_service._log_info')
     @patch('backend.chat_service._log_error')
+    @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
-    def test_custom_temperature_and_tokens(self, mock_post, mock_log_error, mock_log_info):
+    def test_custom_temperature_and_tokens(self, mock_post, mock_get, mock_log_error, mock_log_info):
         """Test that custom temperature and max_tokens are sent."""
+        mock_get.return_value = _make_models_response()
         mock_response = Mock()
         mock_response.status_code = 200
         mock_response.json.return_value = {
             "choices": [{"message": {"content": "Response"}}]
         }
         mock_post.return_value = mock_response
-        
+
         messages = [{"role": "user", "content": "Hi"}]
         call_lm_studio(messages, temperature=0.5, max_tokens=100)
-        
+
         call_args = mock_post.call_args[1]["json"]
         assert call_args["temperature"] == 0.5
         assert call_args["max_tokens"] == 100
+
+
+class TestGetLMStudioModel:
+    """Tests for get_lm_studio_model function."""
+
+    def setup_method(self):
+        """Reset cached model name before each test."""
+        chat_service_module._cached_model_name = None
+
+    @patch('backend.chat_service.requests.get')
+    def test_returns_first_model_id(self, mock_get):
+        """Test that the first model ID from /v1/models is returned."""
+        mock_get.return_value = _make_models_response("my-actual-model")
+        result = get_lm_studio_model()
+        assert result == "my-actual-model"
+        mock_get.assert_called_once()
+
+    @patch('backend.chat_service.requests.get')
+    def test_falls_back_on_connection_error(self, mock_get):
+        """Test fallback to 'local-model' when /v1/models is unreachable."""
+        import requests
+        mock_get.side_effect = requests.exceptions.ConnectionError("refused")
+        result = get_lm_studio_model()
+        assert result == "local-model"
+
+    @patch('backend.chat_service.requests.get')
+    def test_caches_model_name(self, mock_get):
+        """Test that /v1/models is only called once across multiple invocations."""
+        mock_get.return_value = _make_models_response("cached-model")
+        get_lm_studio_model()
+        get_lm_studio_model()
+        get_lm_studio_model()
+        assert mock_get.call_count == 1
+
+    @patch('backend.chat_service.requests.get')
+    def test_falls_back_on_empty_model_list(self, mock_get):
+        """Test fallback when /v1/models returns an empty list."""
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"data": []}
+        mock_get.return_value = mock_resp
+        result = get_lm_studio_model()
+        assert result == "local-model"
 
 
 class TestBuildUserContextPrompt:

@@ -13,7 +13,9 @@ from typing import Optional, Dict, List, Any
 LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://127.0.0.1:1234")
 LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/v1/chat/completions"
 LM_STUDIO_TIMEOUT = 30  # seconds
-LM_STUDIO_MODEL = "local-model"  # Generic model name for local endpoint
+LM_STUDIO_MODEL = "local-model"  # Fallback model name if auto-detection fails
+
+_cached_model_name: Optional[str] = None
 
 # System prompt for AI assistant
 SYSTEM_PROMPT = """You are a helpful AI assistant for SmartTourism, a digital twin platform for tourists and students.
@@ -27,12 +29,34 @@ def _log_error(message: str, exception: Optional[Exception] = None):
     error_msg = f"[LM Studio proxy] {message}"
     if exception:
         error_msg += f": {type(exception).__name__}: {str(exception)}"
+        if exception.__cause__:
+            error_msg += f" (caused by: {type(exception.__cause__).__name__}: {str(exception.__cause__)})"
     print(error_msg, file=sys.stderr)
 
 
 def _log_info(message: str):
     """Log info messages to stdout for visibility in server logs."""
     print(f"[LM Studio proxy] {message}")
+
+
+def get_lm_studio_model(timeout: int = 5) -> str:
+    """Fetch the first available model from LM Studio, with module-level caching."""
+    global _cached_model_name
+    if _cached_model_name:
+        return _cached_model_name
+    try:
+        resp = requests.get(f"{LM_STUDIO_URL}/v1/models", timeout=timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        models = data.get("data", [])
+        if models:
+            _cached_model_name = models[0]["id"]
+            _log_info(f"Auto-detected LM Studio model: {_cached_model_name}")
+            return _cached_model_name
+    except Exception as e:
+        _log_error("Could not auto-detect model, falling back to 'local-model'", e)
+    _cached_model_name = LM_STUDIO_MODEL
+    return _cached_model_name
 
 
 def call_lm_studio(
@@ -65,7 +89,7 @@ def call_lm_studio(
         messages = [{"role": "system", "content": SYSTEM_PROMPT}] + messages
 
     payload = {
-        "model": LM_STUDIO_MODEL,
+        "model": get_lm_studio_model(),
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
