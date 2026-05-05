@@ -6,10 +6,11 @@ Handles LLM requests, context enrichment, and error handling.
 import os
 import requests
 import time
+import sys
 from typing import Optional, Dict, List, Any
 
-# Configuration
-LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://localhost:1234")
+# Configuration - Use 127.0.0.1 instead of localhost for better IPv4 compatibility
+LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://127.0.0.1:1234")
 LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/v1/chat/completions"
 LM_STUDIO_TIMEOUT = 30  # seconds
 LM_STUDIO_MODEL = "local-model"  # Generic model name for local endpoint
@@ -19,6 +20,19 @@ SYSTEM_PROMPT = """You are a helpful AI assistant for SmartTourism, a digital tw
 You provide information about events, points of interest (POIs), and recommendations based on user interests.
 Be concise, helpful, and friendly. Respond in the same language as the user (Spanish/English).
 If you don't know something, say so honestly."""
+
+
+def _log_error(message: str, exception: Optional[Exception] = None):
+    """Log error messages to stderr for visibility in server logs."""
+    error_msg = f"[LM Studio proxy] {message}"
+    if exception:
+        error_msg += f": {type(exception).__name__}: {str(exception)}"
+    print(error_msg, file=sys.stderr)
+
+
+def _log_info(message: str):
+    """Log info messages to stdout for visibility in server logs."""
+    print(f"[LM Studio proxy] {message}")
 
 
 def call_lm_studio(
@@ -60,46 +74,68 @@ def call_lm_studio(
 
     start_time = time.time()
 
+    _log_info(f"Calling LM Studio at {LM_STUDIO_CHAT_ENDPOINT}")
+
     try:
         response = requests.post(
             LM_STUDIO_CHAT_ENDPOINT,
             json=payload,
+            headers={"Content-Type": "application/json"},
             timeout=timeout
         )
-        response.raise_for_status()
+
+        _log_info(f"LM Studio responded with status {response.status_code}")
+
+        if response.status_code >= 400:
+            error_text = response.text[:200] if response.text else "No response body"
+            _log_error(f"LM Studio HTTP error {response.status_code}: {error_text}")
+            response.raise_for_status()
 
         data = response.json()
 
         # Validate response structure
         if "choices" not in data or len(data["choices"]) == 0:
+            _log_error("LM Studio returned empty choices")
             raise ValueError("LM Studio returned empty choices")
 
-        message_content = data["choices"][0].get(
-            "message", {}).get("content", "")
+        message_content = data["choices"][0].get("message", {}).get("content", "")
         if not message_content.strip():
+            _log_error("LM Studio returned empty message content")
             raise ValueError("LM Studio returned empty message")
 
         thinking_time = time.time() - start_time
+        _log_info(f"Successfully got response from LM Studio in {thinking_time:.2f}s")
 
         return {
             "response": message_content,
             "thinking_time": thinking_time
         }
 
-    except requests.exceptions.Timeout:
-        raise TimeoutError(
-            f"LM Studio request timed out after {timeout}s") from None
-    except requests.exceptions.ConnectionError:
+    except requests.exceptions.Timeout as e:
+        _log_error(f"Request timed out after {timeout}s", e)
+        raise TimeoutError(f"LM Studio request timed out after {timeout}s") from None
+
+    except requests.exceptions.ConnectionError as e:
+        _log_error(f"Connection error to {LM_STUDIO_CHAT_ENDPOINT}", e)
         raise ValueError(
-            f"Could not connect to LM Studio at {LM_STUDIO_CHAT_ENDPOINT}. Is it running?") from None
+            f"Could not connect to LM Studio at {LM_STUDIO_CHAT_ENDPOINT}. Is it running?"
+        ) from None
+
+    except requests.exceptions.HTTPError as e:
+        _log_error(f"HTTP error from LM Studio", e)
+        raise ValueError(f"LM Studio HTTP error: {str(e)}") from e
+
     except requests.exceptions.RequestException as e:
+        _log_error(f"Request exception", e)
         raise ValueError(f"LM Studio request failed: {str(e)}") from e
+
     except (KeyError, ValueError) as e:
+        _log_error(f"Invalid response structure from LM Studio", e)
         raise ValueError(f"Invalid response from LM Studio: {str(e)}") from e
+
     except Exception as e:
-        raise ValueError(
-            f"Unexpected error calling LM Studio: {
-                str(e)}") from e
+        _log_error(f"Unexpected error", e)
+        raise ValueError(f"Unexpected error calling LM Studio: {str(e)}") from e
 
 
 def build_user_context_prompt(user_data: Optional[Dict[str, Any]]) -> str:

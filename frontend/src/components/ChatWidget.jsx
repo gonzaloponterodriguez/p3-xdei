@@ -175,7 +175,7 @@ function ChatWidget() {
           <div className="flex justify-start">
             <div className="rounded-lg bg-white border border-slate-200 rounded-bl-none px-3 py-2 flex items-center gap-2 text-slate-500">
               <Loader className="h-4 w-4 animate-spin" />
-              <span className="text-sm">Escribiendo...</span>
+              <span className="text-sm">El asistente está pensando...</span>
             </div>
           </div>
         )}

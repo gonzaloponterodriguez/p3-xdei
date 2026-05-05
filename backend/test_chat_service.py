@@ -15,10 +15,13 @@ from backend.chat_service import (
 class TestCallLMStudio:
     """Tests for call_lm_studio function."""
     
+    @patch('backend.chat_service._log_info')
+    @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.post')
-    def test_successful_response(self, mock_post):
+    def test_successful_response(self, mock_post, mock_log_error, mock_log_info):
         """Test successful chat completion."""
         mock_response = Mock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {
             "choices": [{
                 "message": {
@@ -36,10 +39,13 @@ class TestCallLMStudio:
         assert result["thinking_time"] >= 0
         mock_post.assert_called_once()
     
+    @patch('backend.chat_service._log_info')
+    @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.post')
-    def test_system_message_prepended(self, mock_post):
+    def test_system_message_prepended(self, mock_post, mock_log_error, mock_log_info):
         """Test that system message is automatically added if not present."""
         mock_response = Mock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {
             "choices": [{"message": {"content": "Response"}}]
         }
@@ -74,10 +80,12 @@ class TestCallLMStudio:
         with pytest.raises(TimeoutError):
             call_lm_studio(messages, timeout=5)
     
+    @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.post')
-    def test_empty_choices_response(self, mock_post):
+    def test_empty_choices_response(self, mock_post, mock_log_error):
         """Test error when LM Studio returns empty choices."""
         mock_response = Mock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {"choices": []}
         mock_post.return_value = mock_response
         
@@ -86,10 +94,12 @@ class TestCallLMStudio:
         with pytest.raises(ValueError, match="empty choices"):
             call_lm_studio(messages)
     
+    @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.post')
-    def test_empty_message_content(self, mock_post):
+    def test_empty_message_content(self, mock_post, mock_log_error):
         """Test error when LM Studio returns empty message content."""
         mock_response = Mock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {
             "choices": [{"message": {"content": ""}}]
         }
@@ -112,10 +122,13 @@ class TestCallLMStudio:
         with pytest.raises(ValueError):
             call_lm_studio(messages)
     
+    @patch('backend.chat_service._log_info')
+    @patch('backend.chat_service._log_error')
     @patch('backend.chat_service.requests.post')
-    def test_custom_temperature_and_tokens(self, mock_post):
+    def test_custom_temperature_and_tokens(self, mock_post, mock_log_error, mock_log_info):
         """Test that custom temperature and max_tokens are sent."""
         mock_response = Mock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {
             "choices": [{"message": {"content": "Response"}}]
         }
