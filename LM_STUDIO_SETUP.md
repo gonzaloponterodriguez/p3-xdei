@@ -51,6 +51,17 @@ In the LM Studio UI:
    - Port: `1234` (default, **DON'T CHANGE THIS**)
    - You should see: "Server is running at http://localhost:1234"
 
+> **WSL2 users — required extra step:**
+> In LM Studio → Developer tab → Server Settings, enable:
+> **"Allow connections from local network" → ON**
+>
+> This makes LM Studio listen on `0.0.0.0` instead of only `127.0.0.1`.
+> Without this, the backend running inside WSL2 cannot reach LM Studio
+> running on Windows, because `127.0.0.1` resolves to the WSL2 loopback,
+> not the Windows loopback.
+> The backend automatically detects the WSL2 environment and uses the
+> Windows host IP (the default gateway), so no manual configuration is needed.
+
 ### 6. Test the Connection
 
 From terminal, verify LM Studio is accessible:
@@ -97,6 +108,7 @@ Should now show:
 - [ ] LM Studio is running? (Check system tray or run `ps aux | grep -i lm`)
 - [ ] Server is started in LM Studio UI? (Go to Developer tab and click "Start Server")
 - [ ] Port is 1234? (Check LM Studio Developer tab settings)
+- [ ] **WSL2 only**: "Allow connections from local network" is ON in LM Studio Server Settings?
 
 ### "No models available"
 - [ ] A model is loaded in LM Studio? (Should show checkmark next to model name)

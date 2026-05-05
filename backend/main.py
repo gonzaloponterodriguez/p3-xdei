@@ -9,6 +9,9 @@ from typing import Optional, Dict, Any
 
 from backend.ml_engine import find_affine_students, recommend_events_for_user, build_3d_social_hub
 from backend.chat_service import call_lm_studio, enrich_message_with_context
+from backend.utils.network import get_lm_studio_url
+
+print(f"[Startup] LM Studio URL: {get_lm_studio_url()}")
 
 app = FastAPI(title="SmartTourism Social Guide - API")
 

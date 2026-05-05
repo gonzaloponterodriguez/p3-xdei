@@ -9,12 +9,14 @@ import time
 import sys
 from typing import Optional, Dict, List, Any
 
-# Configuration - Use 127.0.0.1 instead of localhost for better IPv4 compatibility
-LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://127.0.0.1:1234")
+from backend.utils.network import get_lm_studio_url
+
+# Resolve host URL once at startup (WSL2-aware)
+LM_STUDIO_URL = get_lm_studio_url()
 LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/chat"
 LM_STUDIO_MODELS_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/models"
 LM_STUDIO_TIMEOUT = 30  # seconds
-LM_STUDIO_MODEL = os.getenv("LM_STUDIO_MODEL", "google/gemma-4-e2b")  # Fallback model name if auto-detection fails
+LM_STUDIO_MODEL = os.getenv("LM_STUDIO_MODEL", "google/gemma-4-e2b")  # Fallback if auto-detection fails
 
 _cached_model_name: Optional[str] = None
 
