@@ -40,7 +40,7 @@ def _log_info(message: str):
 
 
 def get_lm_studio_model(timeout: int = 5) -> str:
-    """Fetch the first available model from LM Studio, with module-level caching."""
+    """Fetch the first loaded model from LM Studio's /v1/models, with caching."""
     global _cached_model_name
     if _cached_model_name:
         return _cached_model_name
@@ -49,12 +49,15 @@ def get_lm_studio_model(timeout: int = 5) -> str:
         resp.raise_for_status()
         data = resp.json()
         models = data.get("data", [])
-        if models:
-            _cached_model_name = models[0]["id"]
-            _log_info(f"Auto-detected LM Studio model: {_cached_model_name}")
+        # Prefer models explicitly marked as loaded; fall back to the first entry
+        loaded = [m for m in models if m.get("state") == "loaded"]
+        chosen = (loaded or models)
+        if chosen:
+            _cached_model_name = chosen[0]["id"]
+            print(f"[LM Studio] Using model: {_cached_model_name}")
             return _cached_model_name
     except Exception as e:
-        _log_error("Could not auto-detect model, falling back to 'local-model'", e)
+        _log_error("Could not auto-detect model, falling back to default", e)
     _cached_model_name = LM_STUDIO_MODEL
     return _cached_model_name
 
@@ -62,7 +65,7 @@ def get_lm_studio_model(timeout: int = 5) -> str:
 def call_lm_studio(
     messages: List[Dict[str, str]],
     temperature: float = 0.7,
-    max_tokens: int = 500,
+    max_tokens: int = 1024,
     timeout: int = LM_STUDIO_TIMEOUT
 ) -> Dict[str, Any]:
     """
