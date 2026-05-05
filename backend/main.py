@@ -312,6 +312,63 @@ def chat_with_assistant(request: ChatRequest):
         ) from e
 
 
+@app.get("/api/diagnostic")
+def diagnostic():
+    """
+    Diagnostic endpoint to check LM Studio connectivity and system status.
+    Returns JSON with status information.
+    """
+    import socket
+    import sys
+    from backend.chat_service import LM_STUDIO_URL, LM_STUDIO_CHAT_ENDPOINT
+    
+    LM_STUDIO_MODELS = f"{LM_STUDIO_URL}/v1/models"
+    
+    diagnostic_info = {
+        "backend": {
+            "status": "running",
+            "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+        },
+        "lm_studio": {
+            "configured_url": LM_STUDIO_URL,
+            "chat_endpoint": LM_STUDIO_CHAT_ENDPOINT,
+            "models_endpoint": LM_STUDIO_MODELS,
+            "connectivity": "unknown",
+            "model_available": "unknown",
+            "model_name": None,
+            "error": None
+        }
+    }
+    
+    # Test LM Studio connectivity
+    try:
+        response = requests.get(f"{LM_STUDIO_URL}/v1/models", timeout=5)
+        if response.status_code == 200:
+            diagnostic_info["lm_studio"]["connectivity"] = "ok"
+            data = response.json()
+            models = data.get("data", [])
+            if models:
+                diagnostic_info["lm_studio"]["model_available"] = "yes"
+                diagnostic_info["lm_studio"]["model_name"] = models[0].get("id")
+            else:
+                diagnostic_info["lm_studio"]["model_available"] = "no"
+                diagnostic_info["lm_studio"]["error"] = "No models loaded in LM Studio"
+        else:
+            diagnostic_info["lm_studio"]["connectivity"] = "error"
+            diagnostic_info["lm_studio"]["error"] = f"HTTP {response.status_code}"
+    except requests.exceptions.ConnectionError as e:
+        diagnostic_info["lm_studio"]["connectivity"] = "refused"
+        diagnostic_info["lm_studio"]["error"] = f"Connection refused. Is LM Studio running on {LM_STUDIO_URL}?"
+    except requests.exceptions.Timeout:
+        diagnostic_info["lm_studio"]["connectivity"] = "timeout"
+        diagnostic_info["lm_studio"]["error"] = "Timeout - LM Studio is not responding"
+    except Exception as e:
+        diagnostic_info["lm_studio"]["connectivity"] = "error"
+        diagnostic_info["lm_studio"]["error"] = str(e)
+    
+    return diagnostic_info
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)

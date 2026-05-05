@@ -193,7 +193,7 @@ class TestGetLMStudioModel:
         import requests
         mock_get.side_effect = requests.exceptions.ConnectionError("refused")
         result = get_lm_studio_model()
-        assert result == "local-model"
+        assert result == "google/gemma-4-e2b"
 
     @patch('backend.chat_service.requests.get')
     def test_caches_model_name(self, mock_get):
@@ -212,7 +212,7 @@ class TestGetLMStudioModel:
         mock_resp.json.return_value = {"data": []}
         mock_get.return_value = mock_resp
         result = get_lm_studio_model()
-        assert result == "local-model"
+        assert result == "google/gemma-4-e2b"
 
 
 class TestBuildUserContextPrompt:
