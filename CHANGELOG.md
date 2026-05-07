@@ -4,6 +4,19 @@ Todos los cambios significativos del proyecto SmartTourism Social Guide se docum
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- El flujo de chat con LM Studio ahora descubre dinámicamente el modelo activo consultando `/v1/models` antes de enviar la petición.
+- Se eliminó el fallback fijo a `google/gemma-4-e2b`; si no hay modelos cargados, el backend y los scripts de diagnóstico muestran un error claro.
+- Se actualizaron los scripts `test_lm_studio.py` y `test_lm_discovery.py` para reflejar el nuevo comportamiento.
+- Se amplió la documentación de LM Studio con los requisitos de WSL2: `Allow CORS` y `Allow connections from local network`.
+
+### Fixed
+
+- El backend ya no intenta una petición de chat con un modelo incorrecto cuando LM Studio tiene otro modelo cargado.
+
 ## [1.1.0] - 2026-05-04
 
 ### 🚀 Features

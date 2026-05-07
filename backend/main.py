@@ -304,6 +304,11 @@ def chat_with_assistant(request: ChatRequest):
                 status_code=503,
                 detail="AI service unavailable"
             ) from e
+        if "No models are loaded" in error_msg or "Could not discover a model" in error_msg:
+            raise HTTPException(
+                status_code=503,
+                detail=error_msg
+            ) from e
         raise HTTPException(
             status_code=502,
             detail="AI service error"

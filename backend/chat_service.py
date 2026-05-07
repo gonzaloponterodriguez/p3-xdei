@@ -3,7 +3,6 @@ Chat service for integrating with LM Studio running locally on OpenAI-compatible
 Handles LLM requests, context enrichment, and error handling.
 """
 
-import os
 import requests
 import time
 import sys
@@ -14,9 +13,8 @@ from backend.utils.network import get_lm_studio_url
 # Resolve host URL once at startup (WSL2-aware)
 LM_STUDIO_URL = get_lm_studio_url()
 LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/chat"
-LM_STUDIO_MODELS_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/models"
+LM_STUDIO_MODELS_ENDPOINT = f"{LM_STUDIO_URL}/v1/models"
 LM_STUDIO_TIMEOUT = 30  # seconds
-LM_STUDIO_MODEL = os.getenv("LM_STUDIO_MODEL", "google/gemma-4-e2b")  # Fallback if auto-detection fails
 
 _cached_model_name: Optional[str] = None
 
@@ -43,26 +41,42 @@ def _log_info(message: str):
 
 
 def get_lm_studio_model(timeout: int = 5) -> str:
-    """Fetch the first loaded model from LM Studio's /api/v1/models, with caching."""
+    """Fetch the first available model from LM Studio's /v1/models endpoint, with caching."""
     global _cached_model_name
     if _cached_model_name:
         return _cached_model_name
+
     try:
         resp = requests.get(LM_STUDIO_MODELS_ENDPOINT, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
-        models = data.get("models", [])
-        # Prefer models with loaded instances; fall back to the first entry
-        loaded = [m for m in models if m.get("loaded_instances")]
-        chosen = loaded or models
-        if chosen:
-            _cached_model_name = chosen[0]["key"]
-            _log_info(f"Auto-detected LM Studio model: {_cached_model_name}")
-            return _cached_model_name
+
+        if isinstance(data, dict):
+            models = data.get("data") or data.get("models") or []
+        elif isinstance(data, list):
+            models = data
+        else:
+            models = []
+
+        if models:
+            first_model = models[0]
+            model_name = first_model.get("id") or first_model.get("key")
+            if model_name:
+                _cached_model_name = model_name
+                _log_info(f"Auto-detected LM Studio model: {_cached_model_name}")
+                return _cached_model_name
+
+        raise ValueError(
+            "No models are loaded in LM Studio. Load a model first and try again."
+        )
     except Exception as e:
-        _log_error("Could not auto-detect model from /api/v1/models, falling back to default", e)
-    _cached_model_name = LM_STUDIO_MODEL
-    return _cached_model_name
+        _log_error(f"Could not auto-detect model from {LM_STUDIO_MODELS_ENDPOINT}", e)
+        if isinstance(e, ValueError) and "No models are loaded" in str(e):
+            raise
+        raise ValueError(
+            f"Could not discover a model from LM Studio at {LM_STUDIO_MODELS_ENDPOINT}. "
+            "Make sure LM Studio is running and has at least one model loaded."
+        ) from e
 
 
 def extract_lm_studio_message(response_json: dict) -> str:

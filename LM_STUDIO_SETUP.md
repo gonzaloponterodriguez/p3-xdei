@@ -33,7 +33,7 @@ In the LM Studio UI:
 1. **Search for a model** (left sidebar):
    - Click the search icon or model browser
    - Search for: `Gemma 2B` or `Mistral 7B` (lightweight options)
-   - Or search for: `google/gemma-4-e2b` (if you want that specific model)
+    - Or search for any model you want to use (Llama, Gemma, Mistral, etc.)
 
 2. **Download and Load**:
    - Click the download/load button
@@ -53,14 +53,13 @@ In the LM Studio UI:
 
 > **WSL2 users — required extra step:**
 > In LM Studio → Developer tab → Server Settings, enable:
+> **"Allow CORS" → ON**
 > **"Allow connections from local network" → ON**
 >
-> This makes LM Studio listen on `0.0.0.0` instead of only `127.0.0.1`.
-> Without this, the backend running inside WSL2 cannot reach LM Studio
-> running on Windows, because `127.0.0.1` resolves to the WSL2 loopback,
-> not the Windows loopback.
-> The backend automatically detects the WSL2 environment and uses the
-> Windows host IP (the default gateway), so no manual configuration is needed.
+> `Allow CORS` is required when the web app or backend is accessed from a browser and the LM Studio server is serving requests across origins.
+> `Allow connections from local network` makes LM Studio listen on `0.0.0.0` instead of only `127.0.0.1`.
+> Without these options, the backend running inside WSL2 may not reach LM Studio running on Windows, because `127.0.0.1` resolves to the WSL2 loopback instead of the Windows loopback.
+> The backend automatically detects the WSL2 environment and uses the Windows host IP (the default gateway), so no manual configuration is needed.
 
 ### 6. Test the Connection
 
@@ -76,13 +75,16 @@ Should return something like:
   "object": "list",
   "data": [
     {
-      "id": "google/gemma-4-e2b",
+      "id": "llama-3.1-8b-instruct",
       "object": "model",
       "owned_by": "user"
     }
   ]
 }
 ```
+
+The app now discovers the first available model from this endpoint automatically.
+If `data` is empty, LM Studio has no loaded model and the chat request will stop with a clear error instead of using a hardcoded fallback.
 
 ### 7. Run the Diagnostic Again
 
@@ -114,6 +116,7 @@ Should now show:
 - [ ] A model is loaded in LM Studio? (Should show checkmark next to model name)
 - [ ] Try loading a smaller model: Gemma 2B, Mistral 7B, or similar
 - [ ] Check LM Studio logs for download errors
+- [ ] If you are running from WSL2, confirm both **Allow CORS** and **Allow connections from local network** are enabled in LM Studio
 
 ### Backend returns "AI service unavailable" (503)
 - [ ] Run: `python test_lm_studio.py` to verify LM Studio is reachable
@@ -152,7 +155,7 @@ tail -f backend.log
 curl -X POST http://127.0.0.1:1234/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "local-model",
+    "model": "<any loaded model id from /v1/models>",
     "messages": [{"role": "user", "content": "Hi"}],
     "max_tokens": 50
   }'

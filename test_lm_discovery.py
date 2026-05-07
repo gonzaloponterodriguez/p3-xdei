@@ -8,6 +8,9 @@ import requests
 import subprocess
 import platform
 
+
+LM_STUDIO_MODELS_ENDPOINT = "/v1/models"
+
 def check_port(host, port, timeout=2):
     """Check if a port is open"""
     try:
@@ -24,7 +27,7 @@ def probe_lm_studio_endpoints(host, port):
     base_url = f"http://{host}:{port}"
     endpoints = [
         "/health",
-        "/v1/models",
+        LM_STUDIO_MODELS_ENDPOINT,
         "/v1/chat/completions",
         "/api/models"
     ]
@@ -34,6 +37,19 @@ def probe_lm_studio_endpoints(host, port):
         try:
             response = requests.get(f"{base_url}{endpoint}", timeout=2)
             print(f"    {endpoint:30} → HTTP {response.status_code}")
+            if endpoint == LM_STUDIO_MODELS_ENDPOINT:
+                try:
+                    data = response.json()
+                    models = data.get("data") or data.get("models") or []
+                    if models:
+                        first_model = models[0]
+                        model_name = first_model.get("id") or first_model.get("key")
+                        if model_name:
+                            print(f"      first model: {model_name}")
+                    else:
+                        print("      no models loaded")
+                except Exception:
+                    print("      unable to parse model list")
             return True
         except:
             pass
@@ -117,8 +133,8 @@ print("""
    → Verify port is 1234 (default)
 
 4. Test the connection:
-   → Run: curl http://127.0.0.1:1234/v1/models
-   → Should see: {"data": [{"id": "..."}], ...}
+    → Run: curl http://127.0.0.1:1234/v1/models
+    → Should see a JSON list with at least one model under "data" or "models"
 
 5. Then run the main diagnostic:
    → python test_lm_studio.py

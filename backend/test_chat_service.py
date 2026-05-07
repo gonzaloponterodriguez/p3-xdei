@@ -81,7 +81,7 @@ class TestCallLMStudio:
     @patch('backend.chat_service.requests.get')
     @patch('backend.chat_service.requests.post')
     def test_connection_error(self, mock_post, mock_get):
-        """Test error when LM Studio is unreachable."""
+        """Test error when LM Studio model discovery fails due to connectivity."""
         import requests
         mock_get.return_value = _make_models_response()
         mock_post.side_effect = requests.exceptions.ConnectionError("Connection refused")
@@ -205,12 +205,12 @@ class TestGetLMStudioModel:
         mock_get.assert_called_once()
 
     @patch('backend.chat_service.requests.get')
-    def test_falls_back_on_connection_error(self, mock_get):
-        """Test fallback to 'local-model' when /v1/models is unreachable."""
+    def test_raises_on_connection_error(self, mock_get):
+        """Test that /v1/models failures surface a clear error."""
         import requests
         mock_get.side_effect = requests.exceptions.ConnectionError("refused")
-        result = get_lm_studio_model()
-        assert result == "google/gemma-4-e2b"
+        with pytest.raises(ValueError, match="Could not discover a model"):
+            get_lm_studio_model()
 
     @patch('backend.chat_service.requests.get')
     def test_caches_model_name(self, mock_get):
@@ -222,14 +222,14 @@ class TestGetLMStudioModel:
         assert mock_get.call_count == 1
 
     @patch('backend.chat_service.requests.get')
-    def test_falls_back_on_empty_model_list(self, mock_get):
-        """Test fallback when /v1/models returns an empty list."""
+    def test_raises_on_empty_model_list(self, mock_get):
+        """Test that an empty /v1/models response requires a loaded model."""
         mock_resp = Mock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"models": []}
         mock_get.return_value = mock_resp
-        result = get_lm_studio_model()
-        assert result == "google/gemma-4-e2b"
+        with pytest.raises(ValueError, match="No models are loaded"):
+            get_lm_studio_model()
 
 
 class TestBuildUserContextPrompt:

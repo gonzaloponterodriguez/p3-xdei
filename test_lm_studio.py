@@ -22,7 +22,31 @@ from backend.utils.network import get_lm_studio_url
 BACKEND_URL = "http://localhost:8000"
 LM_STUDIO_URL = get_lm_studio_url()
 LM_STUDIO_CHAT = f"{LM_STUDIO_URL}/api/v1/chat"
-LM_STUDIO_MODELS = f"{LM_STUDIO_URL}/api/v1/models"
+LM_STUDIO_MODELS = f"{LM_STUDIO_URL}/v1/models"
+
+
+def discover_first_model(timeout=5):
+    """Return the first available LM Studio model id, or raise a clear error."""
+    response = requests.get(LM_STUDIO_MODELS, timeout=timeout)
+    response.raise_for_status()
+    data = response.json()
+
+    if isinstance(data, dict):
+        models = data.get("data") or data.get("models") or []
+    elif isinstance(data, list):
+        models = data
+    else:
+        models = []
+
+    if not models:
+        raise ValueError("No models are loaded in LM Studio. Load one first and try again.")
+
+    first_model = models[0]
+    model_id = first_model.get("id") or first_model.get("key")
+    if not model_id:
+        raise ValueError("LM Studio returned a model entry without an id/key field.")
+
+    return model_id
 
 
 def print_header(text):
@@ -32,7 +56,7 @@ def print_header(text):
 
 
 def test_connectivity():
-    """Test if LM Studio is reachable by calling /api/v1/models"""
+    """Test if LM Studio is reachable by calling /v1/models"""
     print_header("1. Testing LM Studio Connectivity")
     print(f"Target: {LM_STUDIO_URL}")
 
@@ -61,14 +85,17 @@ def test_models():
         response = requests.get(LM_STUDIO_MODELS, timeout=5)
         response.raise_for_status()
         data = response.json()
-        models = data.get("models", [])
+        if isinstance(data, dict):
+            models = data.get("data") or data.get("models") or []
+        elif isinstance(data, list):
+            models = data
+        else:
+            models = []
 
         if models:
-            loaded = [m for m in models if m.get("loaded_instances")]
-            print(f"✓ Found {len(models)} model(s), {len(loaded)} loaded:")
             for m in models:
-                status = "loaded" if m.get("loaded_instances") else "not loaded"
-                print(f"  - {m.get('key', 'Unknown')} [{status}]")
+                model_id = m.get("id") or m.get("key") or "Unknown"
+                print(f"  - {model_id}")
             return True
         else:
             print("✗ No models available in LM Studio")
@@ -83,17 +110,11 @@ def test_direct_chat():
     print_header("3. Testing Direct LM Studio Chat Call")
     print(f"Endpoint: {LM_STUDIO_CHAT}")
 
-    # Discover the active model first
-    model_id = "google/gemma-4-e2b"
     try:
-        r = requests.get(LM_STUDIO_MODELS, timeout=5)
-        r.raise_for_status()
-        models = r.json().get("models", [])
-        active = next((m for m in models if m.get("loaded_instances")), None)
-        if active:
-            model_id = active["key"]
-    except Exception:
-        pass
+        model_id = discover_first_model()
+    except Exception as e:
+        print(f"✗ Model discovery failed: {e}")
+        return False
 
     try:
         payload = {
