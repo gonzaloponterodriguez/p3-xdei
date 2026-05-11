@@ -40,6 +40,7 @@ app.add_middleware(
 )
 
 ORION_URL = os.getenv("ORION_URL", "http://localhost:1026")
+BACKEND_TIMEOUT = int(os.getenv("BACKEND_TIMEOUT", "180"))  # seconds
 
 
 class CheckinRequest(BaseModel):
@@ -295,7 +296,7 @@ def chat_with_assistant(request: ChatRequest):
     except TimeoutError:
         raise HTTPException(
             status_code=504,
-            detail="AI service timeout"
+            detail="LM Studio tardó demasiado en responder. Intenta con un mensaje más corto."
         ) from None
     except ValueError as e:
         error_msg = str(e)

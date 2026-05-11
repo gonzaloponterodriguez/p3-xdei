@@ -6,6 +6,7 @@ Handles LLM requests, context enrichment, and error handling.
 import requests
 import time
 import sys
+import os
 from typing import Optional, Dict, List, Any
 
 from backend.utils.network import get_lm_studio_url
@@ -14,7 +15,7 @@ from backend.utils.network import get_lm_studio_url
 LM_STUDIO_URL = get_lm_studio_url()
 LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/chat"
 LM_STUDIO_MODELS_ENDPOINT = f"{LM_STUDIO_URL}/v1/models"
-LM_STUDIO_TIMEOUT = 30  # seconds
+LM_STUDIO_TIMEOUT = int(os.getenv("LM_STUDIO_TIMEOUT", "120"))  # seconds
 
 _cached_model_name: Optional[str] = None
 

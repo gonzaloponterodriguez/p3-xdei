@@ -44,6 +44,20 @@ function ChatWidget() {
     setInputValue('');
     setIsLoading(true);
 
+    // Add "thinking" indicator
+    const thinkingMessage = {
+      id: `msg-thinking-${Date.now()}`,
+      role: 'assistant',
+      content: 'El asistente está procesando tu mensaje...',
+      timestamp: new Date(),
+      isThinking: true
+    };
+    setMessages((prev) => [...prev, thinkingMessage]);
+
+    // Create AbortController with 200-second timeout
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 200000);
+
     try {
       const response = await fetch(`${API_BASE}/api/chat`, {
         method: 'POST',
@@ -55,17 +69,35 @@ function ChatWidget() {
           user_id: null,
           context_type: null,
           context_data: null
-        })
+        }),
+        signal: controller.signal
       });
+
+      clearTimeout(timeoutId);
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(
-          errorData.detail || `HTTP ${response.status}: ${response.statusText}`
-        );
+        let userFriendlyError = errorData.detail || `HTTP ${response.status}: ${response.statusText}`;
+        
+        // Differentiate error messages by HTTP status
+        if (response.status === 504) {
+          userFriendlyError = errorData.detail || "LM Studio tardó demasiado en responder. Intenta con un mensaje más corto.";
+        } else if (response.status === 503) {
+          userFriendlyError = errorData.detail || "El asistente de IA no está disponible en este momento.";
+        } else if (response.status === 502) {
+          userFriendlyError = "Error al conectar con el asistente. Por favor, intenta de nuevo.";
+        } else if (response.status === 500) {
+          userFriendlyError = "Error interno del servidor. Por favor, intenta de nuevo más tarde.";
+        }
+        
+        throw new Error(userFriendlyError);
       }
 
       const data = await response.json();
+      
+      // Remove thinking message and add actual response
+      setMessages((prev) => prev.filter(msg => !msg.isThinking));
+      
       const assistantMessage = {
         id: `msg-${Date.now()}`,
         role: 'assistant',
@@ -76,18 +108,19 @@ function ChatWidget() {
 
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err) {
+      clearTimeout(timeoutId);
+      
+      // Remove thinking message
+      setMessages((prev) => prev.filter(msg => !msg.isThinking));
+      
       let userFriendlyError = 'Error al procesar tu mensaje. Intenta de nuevo.';
       
-      // Map error messages to user-friendly responses
-      const errMsg = err.message || '';
-      if (errMsg.includes('503') || errMsg.includes('unavailable')) {
-        userFriendlyError = 'El asistente de IA no está disponible en este momento. Inténtalo más tarde.';
-      } else if (errMsg.includes('504') || errMsg.includes('timeout')) {
-        userFriendlyError = 'La respuesta tardó demasiado. Por favor, intenta de nuevo.';
-      } else if (errMsg.includes('502') || errMsg.includes('Error')) {
-        userFriendlyError = 'Error al conectar con el asistente. Por favor, intenta de nuevo.';
-      } else if (errMsg.includes('500')) {
-        userFriendlyError = 'Error interno del servidor. Por favor, intenta de nuevo más tarde.';
+      // Differentiate error types
+      if (err.name === 'AbortError') {
+        userFriendlyError = 'El asistente tardó demasiado en responder. Intenta con un mensaje más corto.';
+      } else if (err.message) {
+        // Use error message from server (already user-friendly from above)
+        userFriendlyError = err.message;
       }
       
       setError(userFriendlyError);
