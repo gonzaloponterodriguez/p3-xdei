@@ -6,6 +6,7 @@ Handles LLM requests, context enrichment, and error handling.
 import requests
 import time
 import sys
+import os
 from typing import Optional, Dict, List, Any
 
 from backend.utils.network import get_lm_studio_url
@@ -14,15 +15,20 @@ from backend.utils.network import get_lm_studio_url
 LM_STUDIO_URL = get_lm_studio_url()
 LM_STUDIO_CHAT_ENDPOINT = f"{LM_STUDIO_URL}/api/v1/chat"
 LM_STUDIO_MODELS_ENDPOINT = f"{LM_STUDIO_URL}/v1/models"
-LM_STUDIO_TIMEOUT = 30  # seconds
+LM_STUDIO_TIMEOUT = int(os.getenv("LM_STUDIO_TIMEOUT", "120"))  # seconds
 
 _cached_model_name: Optional[str] = None
 
-# System prompt for AI assistant
-SYSTEM_PROMPT = """You are a helpful AI assistant for SmartTourism, a digital twin platform for tourists and students.
-You provide information about events, points of interest (POIs), and recommendations based on user interests.
-Be concise, helpful, and friendly. Respond in the same language as the user (Spanish/English).
-If you don't know something, say so honestly."""
+# System prompt template for AI assistant (with context placeholders)
+SYSTEM_PROMPT = """You are an AI assistant for SmartTourism, a digital twin platform for tourists and students.
+You help users discover events, points of interest, and connect with like-minded travelers.
+
+**IMPORTANT**: Respond ONLY based on the real data provided below. Do not invent information.
+If the data is insufficient, say so honestly.
+Respond in the same language as the user (Spanish/English).
+
+{context}
+"""
 
 
 def _log_error(message: str, exception: Optional[Exception] = None):
@@ -38,6 +44,85 @@ def _log_error(message: str, exception: Optional[Exception] = None):
 def _log_info(message: str):
     """Log info messages to stdout for visibility in server logs."""
     print(f"[LM Studio proxy] {message}")
+
+
+def format_context(context: Optional[Dict[str, Any]]) -> str:
+    """
+    Format application context data into a readable string for injection into system prompt.
+    Limits token usage by truncating each section:
+    - user_profile: always include if provided
+    - events: max 5 (fields: name, date, location)
+    - pois: max 5 (fields: name, category, description)
+    - matches: max 3 (fields: name, interests)
+    """
+    if not context:
+        return ""
+
+    sections = []
+
+    # User Profile
+    user_profile = context.get("user_profile")
+    if user_profile:
+        profile_lines = []
+        if isinstance(user_profile, dict):
+            if user_profile.get("name"):
+                profile_lines.append(f"Name: {user_profile['name']}")
+            if user_profile.get("homeCity"):
+                profile_lines.append(f"From: {user_profile['homeCity']}")
+            if user_profile.get("hostCity"):
+                profile_lines.append(f"Visiting: {user_profile['hostCity']}")
+            if user_profile.get("interests"):
+                interests = user_profile["interests"]
+                if isinstance(interests, list):
+                    interests = ", ".join(interests)
+                profile_lines.append(f"Interests: {interests}")
+        if profile_lines:
+            sections.append("=== USER PROFILE ===")
+            sections.extend(profile_lines)
+
+    # Events
+    events = context.get("events", [])
+    if events and isinstance(events, list):
+        events = events[:5]
+        event_lines = ["=== ACTIVE EVENTS (Real Data) ==="]
+        for event in events:
+            if isinstance(event, dict):
+                name = event.get("name", "Unknown")
+                event_lines.append(f"- {name}")
+        if len(event_lines) > 1:
+            sections.extend(event_lines)
+
+    # POIs
+    pois = context.get("pois", [])
+    if pois and isinstance(pois, list):
+        pois = pois[:5]
+        poi_lines = ["=== POINTS OF INTEREST (Real Data) ==="]
+        for poi in pois:
+            if isinstance(poi, dict):
+                name = poi.get("name", "Unknown")
+                category = poi.get("category", "")
+                cat_str = f" ({category})" if category else ""
+                poi_lines.append(f"- {name}{cat_str}")
+        if len(poi_lines) > 1:
+            sections.extend(poi_lines)
+
+    # Matches (similar users)
+    matches = context.get("matches", [])
+    if matches and isinstance(matches, list):
+        matches = matches[:3]
+        match_lines = ["=== SIMILAR TRAVELERS (Real Data) ==="]
+        for match in matches:
+            if isinstance(match, dict):
+                name = match.get("name", "Unknown")
+                affinity = match.get("affinity", match.get("match_score", 0))
+                if isinstance(affinity, float):
+                    affinity = int(affinity * 100)
+                affinity_str = f" ({affinity}% compatible)" if affinity else ""
+                match_lines.append(f"- {name}{affinity_str}")
+        if len(match_lines) > 1:
+            sections.extend(match_lines)
+
+    return "\n".join(sections) if sections else ""
 
 
 def get_lm_studio_model(timeout: int = 5) -> str:
@@ -99,7 +184,8 @@ def call_lm_studio(
     messages: List[Dict[str, str]],
     temperature: float = 0.7,
     max_tokens: int = 1024,
-    timeout: int = LM_STUDIO_TIMEOUT
+    timeout: int = LM_STUDIO_TIMEOUT,
+    context: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """
     Call LM Studio local LLM via /api/v1/chat endpoint.
@@ -108,7 +194,8 @@ def call_lm_studio(
         messages: List of message dicts with 'role' ('system', 'user', 'assistant') and 'content'
         temperature: Creativity (0.0-1.0). Default 0.7
         max_tokens: Max response length. Default 1024
-        timeout: Request timeout in seconds. Default 30
+        timeout: Request timeout in seconds. Default 120
+        context: Optional dict with real app data {user_profile, pois, events, matches}
 
     Returns:
         Dict with keys:
@@ -120,22 +207,27 @@ def call_lm_studio(
         TimeoutError: If request exceeds timeout
     """
 
-    # Extract system message if present, otherwise use default
-    system_prompt = SYSTEM_PROMPT
+    # Format context into system prompt
+    formatted_context = format_context(context)
+    if formatted_context:
+        system_prompt = SYSTEM_PROMPT.format(context=formatted_context)
+    else:
+        system_prompt = SYSTEM_PROMPT.format(context="No specific data available for this query.")
+
+    # Log context injection
+    poi_count = len(context.get("pois", [])) if context else 0
+    event_count = len(context.get("events", [])) if context else 0
+    match_count = len(context.get("matches", [])) if context else 0
+    _log_info(f"[AI Chat] Context injected — POIs: {poi_count}, Events: {event_count}, Matches: {match_count}")
+
+    # Extract user input from messages
     user_input = ""
     
     if messages:
-        if messages[0].get("role") == "system":
-            system_prompt = messages[0].get("content", SYSTEM_PROMPT)
-            # Use the last user message as input
-            user_messages = [m for m in messages[1:] if m.get("role") == "user"]
-            if user_messages:
-                user_input = user_messages[-1].get("content", "")
-        else:
-            # Use the last user message as input
-            user_messages = [m for m in messages if m.get("role") == "user"]
-            if user_messages:
-                user_input = user_messages[-1].get("content", "")
+        # Use the last user message as input
+        user_messages = [m for m in messages if m.get("role") == "user"]
+        if user_messages:
+            user_input = user_messages[-1].get("content", "")
 
     payload = {
         "model": get_lm_studio_model(),

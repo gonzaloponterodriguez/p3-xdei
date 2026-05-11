@@ -9,6 +9,7 @@ import math
 import sys
 import unicodedata
 import time
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 # --- CONFIGURACIÓN ---
@@ -211,6 +212,48 @@ def sanitize_text(value: str) -> str:
         normalized = normalized.replace(char, "")
     return normalized.replace("\n", " ").replace("\r", " ")
 
+# --- GENERACIÓN DE FECHAS REALISTAS PARA EVENTOS ---
+def generate_event_dates(event_name: str) -> tuple:
+    """
+    Generate realistic start/end dates for events distributed over next 90 days.
+    Returns (startDate, endDate) as ISO 8601 strings.
+    
+    Duration varies by event type:
+      - Hackathon, Feria, Exposición, Mercado: 1-2 días (daytime)
+      - Concierto, Fiesta, Torneo, Afterwork, Erasmus: 3-5h at night (21:00-02:00)
+      - Grupo de Estudio, Tándem, Charla, Orientación: 2h daytime
+      - Ruta Turística, Festival, Cata: 1 day (11:00-20:00)
+    """
+    base = datetime.now()
+    days_offset = random.randint(1, 90)
+    start = base + timedelta(days=days_offset)
+
+    # Event category detection by keyword
+    multi_day = ["Hackathon", "Feria", "Exposición", "Mercado"]
+    night_event = ["Concierto", "Fiesta", "Torneo", "Afterwork", "Erasmus"]
+    short_event = ["Grupo de Estudio", "Tándem", "Charla", "Orientación"]
+
+    if any(k in event_name for k in multi_day):
+        # Multi-day event: 10:00 start, 1-2 days duration
+        start = start.replace(hour=10, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=random.randint(1, 2))
+        end = end.replace(hour=18, minute=0)  # Ends at 18:00 on last day
+    elif any(k in event_name for k in night_event):
+        # Night event: 21:00-02:00 window, 3-5 hours
+        start = start.replace(hour=random.randint(21, 23), minute=0, second=0, microsecond=0)
+        end = start + timedelta(hours=random.randint(3, 5))
+    elif any(k in event_name for k in short_event):
+        # Short event: 10:00-18:00 window, 2 hours
+        start = start.replace(hour=random.randint(10, 16), minute=0, second=0, microsecond=0)
+        end = start + timedelta(hours=2)
+    else:
+        # Generic event: 11:00-20:00 window, 2-4 hours
+        start = start.replace(hour=random.randint(11, 18), minute=0, second=0, microsecond=0)
+        end = start + timedelta(hours=random.randint(2, 4))
+
+    fmt = "%Y-%m-%dT%H:%M:%S"
+    return start.strftime(fmt), end.strftime(fmt)
+
 # --- GEOCODING INTELIGENTE (Mejorado para Facultades y Campus) ---
 @lru_cache(maxsize=512)
 def geocode_anchor(query: str, city_name: str, fb_lat: float, fb_lon: float) -> dict:
@@ -331,13 +374,19 @@ def generate_entities_for_city(city: dict) -> list:
             else:
                 nombre_evento = random.choice(EVENT_NAMES_GENERAL)
 
+            # Generate realistic start/end dates for the event
+            nombre_evento_completo = f"{nombre_evento} en {sanitize_text(poi_destino['name']['value'])}"
+            start_date, end_date = generate_event_dates(nombre_evento)
+
             entities.append({
                 "id": f"urn:ngsi-ld:Event:{slug}{i+1:02d}",
                 "type": "Event",
-                "name": {"type": "Text", "value": sanitize_text(f"{nombre_evento} en {sanitize_text(poi_destino['name']['value'])}")},
+                "name": {"type": "Text", "value": sanitize_text(nombre_evento_completo)},
                 "description": {"type": "Text", "value": "Evento destacado en la ciudad."},
                 "city": {"type": "Text", "value": sanitize_text(city["name"])},
                 "address": {"type": "Text", "value": poi_destino["address"]["value"]},
+                "startDate": {"type": "DateTime", "value": start_date},
+                "endDate": {"type": "DateTime", "value": end_date},
                 "atLocation": {"type": "Relationship", "value": poi_destino["id"]},
                 "location": {"type": "geo:json", "value": poi_destino["location"]["value"]}
             })

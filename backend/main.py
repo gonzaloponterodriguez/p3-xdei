@@ -40,6 +40,8 @@ app.add_middleware(
 )
 
 ORION_URL = os.getenv("ORION_URL", "http://localhost:1026")
+BACKEND_TIMEOUT = int(os.getenv("BACKEND_TIMEOUT", "180"))  # seconds
+QUANTUMLEAP_URL = os.getenv("QUANTUMLEAP_URL", "http://localhost:8668")
 
 
 class CheckinRequest(BaseModel):
@@ -50,9 +52,7 @@ class CheckinRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     user_id: Optional[str] = None
-    # 'user_profile', 'pois', 'events', 'recommendations', 'matches'
-    context_type: Optional[str] = None
-    context_data: Optional[Dict[str, Any]] = None
+    context: Optional[Dict[str, Any]] = None
 
 
 class ChatResponse(BaseModel):
@@ -110,6 +110,35 @@ def get_events():
     """Obtiene los eventos activos desde Orion."""
     events = get_entities_by_type("Event")
     return {"events": events}
+
+
+@app.get("/occupancy/history/{poi_id:path}")
+def get_occupancy_history(poi_id: str, last_n: int = 48):
+    """Returns the last N occupancy readings for a POI from QuantumLeap."""
+    try:
+        resp = requests.get(
+            f"{QUANTUMLEAP_URL}/v2/entities/{poi_id}/attrs/occupancy",
+            params={"lastN": last_n},
+            headers={
+                "fiware-service": "smarttourism",
+                "fiware-servicepath": "/",
+                "Accept": "application/json",
+            },
+            timeout=10,
+        )
+        if resp.status_code == 404:
+            return {"poi_id": poi_id, "index": [], "values": []}
+        resp.raise_for_status()
+        data = resp.json()
+        return {
+            "poi_id": poi_id,
+            "index": data.get("index", []),
+            "values": data.get("values", []),
+        }
+    except requests.RequestException as e:
+        raise HTTPException(
+            status_code=503, detail=f"QuantumLeap unavailable: {str(e)}"
+        )
 
 
 @app.post("/tourist/checkin")
@@ -258,9 +287,8 @@ def chat_with_assistant(request: ChatRequest):
 
     Request body:
     - message: str, the user's query/message
-    - user_id: Optional[str], if provided, can be used to enrich context
-    - context_type: Optional[str], type of context ('user_profile', 'pois', 'events', 'recommendations', 'matches')
-    - context_data: Optional[dict], additional context data to enrich the response
+    - user_id: Optional[str], if provided, can be used for personalization
+    - context: Optional[dict], real app data {user_profile, pois, events, matches}
 
     Returns:
     - response: str, the assistant's reply
@@ -275,19 +303,13 @@ def chat_with_assistant(request: ChatRequest):
             status_code=400,
             detail="Message is too long (max 5000 characters)")
 
-    # Build conversation with optional context enrichment
-    user_message = enrich_message_with_context(
-        request.message,
-        context_type=request.context_type,
-        context_data=request.context_data
-    )
-
+    # Build conversation with context
     messages = [
-        {"role": "user", "content": user_message}
+        {"role": "user", "content": request.message}
     ]
 
     try:
-        result = call_lm_studio(messages)
+        result = call_lm_studio(messages, context=request.context)
         return ChatResponse(
             response=result["response"],
             thinking_time=result["thinking_time"]
@@ -295,7 +317,7 @@ def chat_with_assistant(request: ChatRequest):
     except TimeoutError:
         raise HTTPException(
             status_code=504,
-            detail="AI service timeout"
+            detail="LM Studio tardó demasiado en responder. Intenta con un mensaje más corto."
         ) from None
     except ValueError as e:
         error_msg = str(e)
