@@ -59,6 +59,14 @@ start() {
         echo "Warning: ML warm-up failed. Matching endpoint may be unavailable until data is fixed."
     fi
 
+    echo "Setting up QuantumLeap subscription (Orion → QuantumLeap)..."
+    venv/bin/python scripts/setup_quantumleap.py
+    if [ $? -eq 0 ]; then
+        echo "QuantumLeap subscription ready."
+    else
+        echo "Warning: QuantumLeap subscription setup failed. Historical charts may be empty."
+    fi
+
     echo "Starting FastAPI backend..."
     # Check if backend is already running
     if [ -f "$BACKEND_PID_FILE" ]; then

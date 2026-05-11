@@ -41,6 +41,7 @@ app.add_middleware(
 
 ORION_URL = os.getenv("ORION_URL", "http://localhost:1026")
 BACKEND_TIMEOUT = int(os.getenv("BACKEND_TIMEOUT", "180"))  # seconds
+QUANTUMLEAP_URL = os.getenv("QUANTUMLEAP_URL", "http://localhost:8668")
 
 
 class CheckinRequest(BaseModel):
@@ -109,6 +110,35 @@ def get_events():
     """Obtiene los eventos activos desde Orion."""
     events = get_entities_by_type("Event")
     return {"events": events}
+
+
+@app.get("/occupancy/history/{poi_id:path}")
+def get_occupancy_history(poi_id: str, last_n: int = 48):
+    """Returns the last N occupancy readings for a POI from QuantumLeap."""
+    try:
+        resp = requests.get(
+            f"{QUANTUMLEAP_URL}/v2/entities/{poi_id}/attrs/occupancy",
+            params={"lastN": last_n},
+            headers={
+                "fiware-service": "smarttourism",
+                "fiware-servicepath": "/",
+                "Accept": "application/json",
+            },
+            timeout=10,
+        )
+        if resp.status_code == 404:
+            return {"poi_id": poi_id, "index": [], "values": []}
+        resp.raise_for_status()
+        data = resp.json()
+        return {
+            "poi_id": poi_id,
+            "index": data.get("index", []),
+            "values": data.get("values", []),
+        }
+    except requests.RequestException as e:
+        raise HTTPException(
+            status_code=503, detail=f"QuantumLeap unavailable: {str(e)}"
+        )
 
 
 @app.post("/tourist/checkin")
