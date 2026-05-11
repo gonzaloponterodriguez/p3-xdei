@@ -55,6 +55,77 @@ const getOccupancyLabel = (occupancy) => {
   return 'Alta';
 };
 
+// --- Helpers de Fechas para Eventos ---
+const formatEventDateTime = (isoString) => {
+  if (!isoString) return 'Fecha por confirmar';
+  try {
+    const date = new Date(isoString);
+    return date.toLocaleString('es-ES', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  } catch {
+    return 'Fecha no disponible';
+  }
+};
+
+const formatEventDateRange = (startIso, endIso) => {
+  if (!startIso || !endIso) return 'Fecha por confirmar';
+  try {
+    const start = new Date(startIso);
+    const end = new Date(endIso);
+    
+    const startDate = start.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+    const startTime = start.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    const endDate = end.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+    const endTime = end.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    
+    // Same day: "14 jun · 21:00 – 01:00"
+    if (startDate === endDate) {
+      return `${startDate} · ${startTime} – ${endTime}`;
+    }
+    // Different days: "14 jun 21:00 → 16 jun 13:00"
+    return `${startDate} ${startTime} → ${endDate} ${endTime}`;
+  } catch {
+    return 'Fecha no disponible';
+  }
+};
+
+const getProximityBadge = (startIso) => {
+  if (!startIso) return null;
+  try {
+    const eventDate = new Date(startIso);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    
+    const weekLater = new Date(today);
+    weekLater.setDate(weekLater.getDate() + 7);
+    
+    const eventDay = new Date(eventDate);
+    eventDay.setHours(0, 0, 0, 0);
+    
+    if (eventDay.getTime() === today.getTime()) {
+      return { label: 'HOY', color: 'bg-red-500', textColor: 'text-white' };
+    }
+    if (eventDay.getTime() === tomorrow.getTime()) {
+      return { label: 'MAÑANA', color: 'bg-orange-500', textColor: 'text-white' };
+    }
+    if (eventDay.getTime() < weekLater.getTime()) {
+      return { label: 'Esta semana', color: 'bg-yellow-500', textColor: 'text-white' };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 const createPOIIcon = (occupancy) => {
   const color = getOccupancyColor(occupancy);
   const iconHtml = renderToString(<MapPin color={color} fill={color} size={30} />);
@@ -274,7 +345,10 @@ export default function MapView() {
     const description = event.description?.value || '';
     const city = event.city?.value || '';
     const address = event.address?.value || '';
+    const startDate = event.startDate?.value;
+    const endDate = event.endDate?.value;
     const linkedPoi = pois.find((poi) => poi.id === event.atLocation?.value);
+    const proximityBadge = getProximityBadge(startDate);
 
     return (
       <Marker key={event.id} position={[lat, lng]} icon={createEventIcon()}>
@@ -284,7 +358,22 @@ export default function MapView() {
               <div><h3 className="font-bold text-slate-800 leading-tight text-sm">{name}</h3>{city && <p className="text-xs text-slate-400 mt-0.5">{city}</p>}</div>
               <span className="text-xs bg-purple-100 text-purple-600 px-1.5 py-0.5 rounded font-medium">Evento</span>
             </div>
-            {description && <p className="text-xs text-slate-500">{description}</p>}
+            {description && <p className="text-xs text-slate-500 mb-2">{description}</p>}
+            {(startDate || endDate) && (
+              <div className="mt-2 rounded-lg border border-amber-100 bg-amber-50 px-2 py-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-600 mb-1">Fecha y hora</p>
+                    <p className="text-xs text-amber-900 leading-snug">{formatEventDateRange(startDate, endDate)}</p>
+                  </div>
+                  {proximityBadge && (
+                    <span className={`${proximityBadge.color} ${proximityBadge.textColor} px-2 py-1 rounded text-[10px] font-bold whitespace-nowrap mt-0.5`}>
+                      {proximityBadge.label}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
             {linkedPoi && (
               <div className="mt-2 rounded-lg border border-purple-100 bg-purple-50 px-2 py-1.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-purple-500">Ubicado en</p>
