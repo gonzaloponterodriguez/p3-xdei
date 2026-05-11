@@ -54,6 +54,31 @@ function ChatWidget() {
     };
     setMessages((prev) => [...prev, thinkingMessage]);
 
+    // Fetch context data in parallel
+    let contextData = null;
+    try {
+      const [poisRes, eventsRes, matchesRes] = await Promise.all([
+        fetch(`${API_BASE}/pois`).catch(() => null),
+        fetch(`${API_BASE}/events`).catch(() => null),
+        fetch(`${API_BASE}/match/urn:ngsi-ld:TouristProfile:SICUE00001`).catch(() => null)
+      ]);
+
+      const pois = poisRes?.ok ? (await poisRes.json()).pois?.slice(0, 5) || [] : [];
+      const events = eventsRes?.ok ? (await eventsRes.json()).events?.slice(0, 5) || [] : [];
+      const matches = matchesRes?.ok ? (await matchesRes.json()).slice(0, 3) || [] : [];
+
+      contextData = {
+        pois,
+        events,
+        matches,
+        user_profile: null // Could be populated from app state in future
+      };
+    } catch (err) {
+      // If context gathering fails, continue without context
+      console.warn('[ChatWidget] Failed to fetch context data:', err);
+      contextData = { pois: [], events: [], matches: [], user_profile: null };
+    }
+
     // Create AbortController with 200-second timeout
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 200000);
@@ -66,9 +91,8 @@ function ChatWidget() {
         },
         body: JSON.stringify({
           message: trimmedInput,
-          user_id: null,
-          context_type: null,
-          context_data: null
+          user_id: 'urn:ngsi-ld:TouristProfile:SICUE00001',
+          context: contextData
         }),
         signal: controller.signal
       });

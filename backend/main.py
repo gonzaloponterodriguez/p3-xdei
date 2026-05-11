@@ -51,9 +51,7 @@ class CheckinRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     user_id: Optional[str] = None
-    # 'user_profile', 'pois', 'events', 'recommendations', 'matches'
-    context_type: Optional[str] = None
-    context_data: Optional[Dict[str, Any]] = None
+    context: Optional[Dict[str, Any]] = None
 
 
 class ChatResponse(BaseModel):
@@ -259,9 +257,8 @@ def chat_with_assistant(request: ChatRequest):
 
     Request body:
     - message: str, the user's query/message
-    - user_id: Optional[str], if provided, can be used to enrich context
-    - context_type: Optional[str], type of context ('user_profile', 'pois', 'events', 'recommendations', 'matches')
-    - context_data: Optional[dict], additional context data to enrich the response
+    - user_id: Optional[str], if provided, can be used for personalization
+    - context: Optional[dict], real app data {user_profile, pois, events, matches}
 
     Returns:
     - response: str, the assistant's reply
@@ -276,19 +273,13 @@ def chat_with_assistant(request: ChatRequest):
             status_code=400,
             detail="Message is too long (max 5000 characters)")
 
-    # Build conversation with optional context enrichment
-    user_message = enrich_message_with_context(
-        request.message,
-        context_type=request.context_type,
-        context_data=request.context_data
-    )
-
+    # Build conversation with context
     messages = [
-        {"role": "user", "content": user_message}
+        {"role": "user", "content": request.message}
     ]
 
     try:
-        result = call_lm_studio(messages)
+        result = call_lm_studio(messages, context=request.context)
         return ChatResponse(
             response=result["response"],
             thinking_time=result["thinking_time"]
