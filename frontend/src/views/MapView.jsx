@@ -7,8 +7,9 @@ import 'leaflet/dist/leaflet.css';
 import 'react-leaflet-cluster/dist/assets/MarkerCluster.css';
 import 'react-leaflet-cluster/dist/assets/MarkerCluster.Default.css';
 import L from 'leaflet';
-import { MapPin, Calendar, Layers } from 'lucide-react';
+import { MapPin, Calendar, Layers, X, TrendingUp } from 'lucide-react';
 import { renderToString } from 'react-dom/server';
+import OccupancyChart from '../components/OccupancyChart';
 
 // Solución para los iconos por defecto de Leaflet
 delete L.Icon.Default.prototype._getIconUrl;
@@ -56,23 +57,6 @@ const getOccupancyLabel = (occupancy) => {
 };
 
 // --- Helpers de Fechas para Eventos ---
-const formatEventDateTime = (isoString) => {
-  if (!isoString) return 'Fecha por confirmar';
-  try {
-    const date = new Date(isoString);
-    return date.toLocaleString('es-ES', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  } catch {
-    return 'Fecha no disponible';
-  }
-};
-
 const formatEventDateRange = (startIso, endIso) => {
   if (!startIso || !endIso) return 'Fecha por confirmar';
   try {
@@ -282,6 +266,7 @@ export default function MapView() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedCity, setSelectedCity] = useState('');
+  const [selectedPoi, setSelectedPoi] = useState(null);
   
   // Estado para los filtros visuales
   const [showPois, setShowPois] = useState(true);
@@ -302,6 +287,20 @@ export default function MapView() {
     return () => clearInterval(interval); 
   }, [fetchData]);
 
+  const openPoiDetails = (poi) => {
+    const loc = poi.location?.value;
+    if (!loc || loc.type !== 'Point') return;
+    setSelectedPoi({
+      id: poi.id,
+      name: poi.name?.value || poi.id,
+      type: poi.type || 'POI',
+      occupancy: poi.occupancy?.value,
+      description: poi.description?.value || '',
+      city: poi.city?.value || '',
+      address: poi.address?.value || '',
+    });
+  };
+
   const renderPOIMarker = (poi) => {
     const loc = poi.location?.value;
     if (!loc || loc.type !== 'Point') return null;
@@ -313,7 +312,13 @@ export default function MapView() {
     const address = poi.address?.value || '';
 
     return (
-      <Marker key={poi.id} position={[lat, lng]} icon={createPOIIcon(occupancy)} occupancy={occupancy}>
+      <Marker
+        key={poi.id}
+        position={[lat, lng]}
+        icon={createPOIIcon(occupancy)}
+        occupancy={occupancy}
+        eventHandlers={{ click: () => openPoiDetails(poi) }}
+      >
         <Popup className="rounded-xl overflow-hidden shadow-xl border-0" maxWidth={250}>
           <div className="p-1 min-w-[220px]">
             <div className="flex items-start justify-between gap-2 border-b pb-2 mb-2">
@@ -331,6 +336,13 @@ export default function MapView() {
               <span className="text-xs font-medium text-slate-500 uppercase tracking-wide">Ocupación</span>
               <OccupancyBadge occupancy={occupancy} />
             </div>
+            <button
+              type="button"
+              onClick={() => openPoiDetails(poi)}
+              className="mt-2 w-full rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800"
+            >
+              Ver tendencia
+            </button>
           </div>
         </Popup>
       </Marker>
@@ -447,6 +459,73 @@ export default function MapView() {
         <MapFocusBar selectedCity={selectedCity} setSelectedCity={setSelectedCity} />
         <StatsBar pois={pois} events={events} showPois={showPois} showEvents={showEvents} setShowPois={setShowPois} setShowEvents={setShowEvents} />
         <MapLegend />
+
+        {selectedPoi && (
+          <div className="fixed inset-0 z-[2500] flex items-center justify-center bg-slate-950/50 px-4 py-6 backdrop-blur-sm">
+            <div className="relative w-full max-w-5xl overflow-hidden rounded-3xl border border-white/10 bg-white shadow-2xl">
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 px-6 py-5 text-white">
+                <div>
+                  <div className="flex items-center gap-2 text-sky-300">
+                    <TrendingUp className="h-4 w-4" />
+                    <span className="text-xs font-semibold uppercase tracking-[0.22em]">Vista de detalles</span>
+                  </div>
+                  <h3 className="mt-2 text-2xl font-bold leading-tight">{selectedPoi.name}</h3>
+                  <p className="mt-1 text-sm text-slate-300">{selectedPoi.city || selectedPoi.type}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPoi(null)}
+                  className="rounded-full p-2 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="grid gap-6 p-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Tipo</p>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">{selectedPoi.type}</p>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Aforo actual</p>
+                    <div className="mt-2 flex items-center gap-3">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{ width: `${selectedPoi.occupancy ?? 0}%`, background: 'linear-gradient(90deg, #3b82f6, #a855f7)' }}
+                        />
+                      </div>
+                      <span className="text-sm font-bold text-slate-900">{selectedPoi.occupancy ?? 'Sin datos'}%</span>
+                    </div>
+                  </div>
+                  {selectedPoi.description && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Descripción</p>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600">{selectedPoi.description}</p>
+                    </div>
+                  )}
+                  {selectedPoi.address && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Dirección verificada</p>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-600">{selectedPoi.address}</p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-3xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-slate-50 p-5 shadow-inner">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Tendencia predictiva</p>
+                      <p className="text-sm text-slate-500">Histórico de 12 horas + predicción de las próximas 4 horas</p>
+                    </div>
+                  </div>
+                  <OccupancyChart poiId={selectedPoi.id} />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

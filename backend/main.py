@@ -2,6 +2,8 @@ import os
 import requests
 import datetime
 import uuid
+import pandas as pd
+from sklearn.linear_model import LinearRegression
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -67,6 +69,74 @@ FIWARE_HEADERS = {
 }
 
 
+def _serialize_timestamp(value) -> str:
+    timestamp = pd.Timestamp(value)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.tz_localize("UTC")
+    return timestamp.isoformat().replace("+00:00", "Z")
+
+
+def _fetch_occupancy_series(poi_id: str, last_n: int = 300) -> pd.DataFrame:
+    try:
+        response = requests.get(
+            f"{QUANTUMLEAP_URL}/v2/entities/{poi_id}/attrs/occupancy",
+            params={"lastN": last_n},
+            headers={
+                "fiware-service": "smarttourism",
+                "fiware-servicepath": "/",
+                "Accept": "application/json",
+            },
+            timeout=10,
+        )
+        if response.status_code == 404:
+            return pd.DataFrame(columns=["timestamp", "value"])
+        response.raise_for_status()
+        data = response.json()
+        frame = pd.DataFrame(
+            {
+                "timestamp": data.get("index", []),
+                "value": data.get("values", []),
+            }
+        )
+        if frame.empty:
+            return frame
+        frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce").dt.tz_convert(None)
+        frame["value"] = pd.to_numeric(frame["value"], errors="coerce")
+        frame = frame.dropna(subset=["timestamp", "value"]).sort_values("timestamp")
+        frame = frame.drop_duplicates(subset=["timestamp"], keep="last")
+        return frame.reset_index(drop=True)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=503, detail=f"QuantumLeap unavailable: {str(exc)}") from exc
+
+
+def _fetch_current_orion_occupancy(poi_id: str) -> int:
+    try:
+        response = requests.get(
+            f"{ORION_URL}/v2/entities/{poi_id}",
+            headers=FIWARE_HEADERS,
+            timeout=10,
+        )
+        if response.status_code == 404:
+            raise HTTPException(status_code=404, detail=f"POI not found: {poi_id}")
+        response.raise_for_status()
+
+        entity = response.json()
+        occupancy = entity.get("occupancy", {}).get("value")
+        if occupancy is None:
+            raise HTTPException(status_code=404, detail=f"Occupancy not available for {poi_id}")
+
+        return int(round(float(occupancy)))
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Invalid occupancy value for {poi_id}: {str(exc)}",
+        ) from exc
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=503, detail=f"Orion unavailable: {str(exc)}") from exc
+
+
 def get_entities_by_type(entity_type: str):
     """Fetches ALL entities of a given type from Orion using pagination (limit/offset)."""
     all_entities = []
@@ -115,30 +185,76 @@ def get_events():
 @app.get("/occupancy/history/{poi_id:path}")
 def get_occupancy_history(poi_id: str, last_n: int = 48):
     """Returns the last N occupancy readings for a POI from QuantumLeap."""
-    try:
-        resp = requests.get(
-            f"{QUANTUMLEAP_URL}/v2/entities/{poi_id}/attrs/occupancy",
-            params={"lastN": last_n},
-            headers={
-                "fiware-service": "smarttourism",
-                "fiware-servicepath": "/",
-                "Accept": "application/json",
-            },
-            timeout=10,
-        )
-        if resp.status_code == 404:
-            return {"poi_id": poi_id, "index": [], "values": []}
-        resp.raise_for_status()
-        data = resp.json()
-        return {
-            "poi_id": poi_id,
-            "index": data.get("index", []),
-            "values": data.get("values", []),
+    frame = _fetch_occupancy_series(poi_id, last_n=last_n)
+    return {
+        "poi_id": poi_id,
+        "index": [
+            _serialize_timestamp(timestamp) for timestamp in frame["timestamp"].tolist()
+        ],
+        "values": [float(value) for value in frame["value"].tolist()],
+    }
+
+
+@app.get("/occupancy_trend/{poi_id:path}")
+def get_occupancy_trend(
+    poi_id: str,
+    history_hours: int = 12,
+    prediction_hours: int = 4,
+):
+    """Return historical occupancy plus a short forecast for the given POI."""
+    current_occupancy = _fetch_current_orion_occupancy(poi_id)
+    frame = _fetch_occupancy_series(poi_id, last_n=300)
+    now = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    history_start = now - pd.Timedelta(hours=history_hours)
+    history_frame = frame[frame["timestamp"] >= history_start].copy()
+    sync_point = pd.DataFrame(
+        [{"timestamp": now, "value": current_occupancy}],
+    )
+    history_frame = pd.concat([history_frame, sync_point], ignore_index=True)
+    history_frame["timestamp"] = pd.to_datetime(history_frame["timestamp"], utc=False, errors="coerce")
+    history_frame["value"] = pd.to_numeric(history_frame["value"], errors="coerce")
+    history_frame = history_frame.dropna(subset=["timestamp", "value"]).sort_values("timestamp")
+    history_frame = history_frame.drop_duplicates(subset=["timestamp"], keep="last").reset_index(drop=True)
+
+    history_records = [
+        {
+            "timestamp": _serialize_timestamp(row.timestamp),
+            "value": int(round(float(row.value))),
         }
-    except requests.RequestException as e:
-        raise HTTPException(
-            status_code=503, detail=f"QuantumLeap unavailable: {str(e)}"
+        for row in history_frame.itertuples(index=False)
+    ]
+
+    last_timestamp = history_frame["timestamp"].iloc[-1]
+    current_value = int(round(float(history_frame["value"].iloc[-1])))
+    prediction_records = [{"timestamp": _serialize_timestamp(last_timestamp), "value": current_value}]
+
+    if len(history_frame) < 2:
+        for hour_offset in range(1, prediction_hours + 1):
+            prediction_records.append(
+                {
+                    "timestamp": _serialize_timestamp(last_timestamp + pd.Timedelta(hours=hour_offset)),
+                    "value": current_value,
+                }
+            )
+        return {"poi_id": poi_id, "history": history_records, "prediction": prediction_records}
+
+    first_timestamp = history_frame["timestamp"].iloc[0]
+    hour_offsets = (history_frame["timestamp"] - first_timestamp).dt.total_seconds() / 3600.0
+    model = LinearRegression()
+    model.fit(hour_offsets.to_numpy().reshape(-1, 1), history_frame["value"].to_numpy())
+
+    for hour_offset in range(1, prediction_hours + 1):
+        future_timestamp = last_timestamp + pd.Timedelta(hours=hour_offset)
+        future_offset = (future_timestamp - first_timestamp).total_seconds() / 3600.0
+        predicted_value = model.predict([[future_offset]])[0]
+        prediction_records.append(
+            {
+                "timestamp": _serialize_timestamp(future_timestamp),
+                "value": int(round(max(0.0, min(100.0, predicted_value)))),
+            }
         )
+
+    return {"poi_id": poi_id, "history": history_records, "prediction": prediction_records}
 
 
 @app.post("/tourist/checkin")

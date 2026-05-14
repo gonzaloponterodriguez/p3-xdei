@@ -1,7 +1,7 @@
-# SmartTourism Social Guide
+# Smart Tourism SICUE Hub - Propuesta Técnica Final
 
-## Objetivo
-"SmartTourism Social Guide" es una plataforma turística innovadora diseñada específicamente para "Solo Travelers" y público joven. Su objetivo principal es ofrecer una experiencia de viaje hiper-personalizada y social mediante la recomendación de puntos de interés (POIs), la predicción de afluencia de personas en tiempo real y la conexión entre perfiles de viajeros afines que comparten intereses y ubicaciones.
+## Objetivo Executivo
+**"Smart Tourism SICUE Hub"** es una plataforma de recomendación social e inteligente diseñada para estudiantes de intercambio SICUE que desean maximizar su experiencia académica y social en ciudades destino. Integrando datos en tiempo real de IoT, modelos de predicción de multitudes (Machine Learning), embeddings semánticos (NLP), y visualización inmersiva 3D (Digital Twin), ofrecemos una solución integral que conecta a estudiantes con intereses similares, eventos relevantes y lugares sin aglomeraciones.
 
 ## Estado del Arte
 Las aplicaciones turísticas actuales suelen ser estáticas y generalistas (TripAdvisor, Google Maps), sin ofrecer un enfoque centrado en el viajero solitario que busca no solo visitar lugares, sino también conectar con otras personas y evitar aglomeraciones. Aunque existen plataformas de recomendación, pocas integran datos en tiempo real de IoT para la gestión de aforos, y aún menos utilizan Inteligencia Artificial generativa local (Ollama) junto con modelos predictivos (Scikit-learn) basados en estándares abiertos de datos (FIWARE). 

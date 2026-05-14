@@ -1,6 +1,60 @@
-# Arquitectura del Sistema
+# Arquitectura del Sistema - Smart Tourism SICUE Hub
 
-La arquitectura de **SmartTourism Social Guide** está diseñada en torno a la plataforma FIWARE, un backend de IA potente y una interfaz ligera y reactiva, garantizando flujos de datos en tiempo real y alta escalabilidad.
+La arquitectura de **Smart Tourism SICUE Hub** está diseñada en torno a la plataforma FIWARE de estándares abiertos, un potente backend de IA en Python, y una interfaz frontend moderna y reactiva. Esta arquitectura garantiza flujos de datos en tiempo real, escalabilidad horizontal y una experiencia de usuario inteligente y personalizada.
+
+## Diagrama de Flujo de Datos: IoT → FIWARE → IA → Visualización
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                        IoT SIM & FIWARE STACK                              │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                             │
+│  IoT Sim           Mosquitto      IoT Agent         Orion CB     CrateDB   │
+│  ──────             ──────        ──────            ──────       ────────  │
+│   ↓                  ↓              ↓                 ↓            ↓        │
+│ [Sensores]→ [MQTT Broker] → [JSON to NGSI-LD] → [Context Store]→[TimeSeries]│
+│ Aforo 45%           |              |                 |            |         │
+│ Aforo 48%           └──────────────┘  [Subscripción]│   ←─────────┘         │
+│ Aforo 52%                                │           │                     │
+│                           QuantumLeap (Series Históricas)                  │
+│                                   ↑                                        │
+│                                   │ [Time Series API]                      │
+│                                   │                                        │
+└───────────────────────────────────┼────────────────────────────────────────┘
+                                    │
+                    ┌───────────────┴───────────────┐
+                    │                               │
+        ┌───────────▼──────────┐      ┌────────────▼─────────┐
+        │   Backend FastAPI    │      │  ML Engine Pipeline  │
+        │   ───────────────    │      │  ─────────────────   │
+        │ • /pois              │      │ • Embeddings         │
+        │ • /events            │      │   (Sentence-Trans)   │
+        │ • /match/{user_id}   │      │ • Social Matching    │
+        │ • /recommend_events  │      │ • Event Matching     │
+        │ • /3d-social-hub     │      │ • Occupancy Trends   │
+        │ • LLM Ollama (Llama3)│      │ • Scikit-learn       │
+        │                      │      │ • Caching Layer      │
+        └──────────────────────┘      └──────────────────────┘
+                    │
+        ┌───────────┴───────────┐
+        │                       │
+        │  REST API (8000)      │
+        │                       │
+    ┌───▼──────────────────┐   │
+    │   Frontend React     │   │
+    │   ──────────────     │   │
+    │ • MapView (Leaflet)  │   │
+    │ • CommunityView      │   │
+    │ • ProfileView        │   │
+    │ • DigitalTwin3DView  │   │
+    │   (Three.js)         │   │
+    │ • Tailwind CSS       │   │
+    └──────────────────────┘   │
+                               │
+                        [Visualización]
+                        14 ciudades
+                        Real-time sync
+```
 
 ## 1. Capa de Adquisición de Datos (IoT)
 - **Dispositivos Físicos / Simulados:** Sensores de presencia y cámaras en museos/playas que cuentan personas. En la fase de desarrollo, esto se emula mediante el script `scripts/iot_simulator.py`, el cual inyecta telemetría sintética periódicamente.
@@ -18,6 +72,7 @@ El backend desarrollado en Python maneja toda la lógica compleja y expone una A
 - **Integración FIWARE y Endpoints REST:** Usa requests (HTTP) para interactuar con Orion y QuantumLeap.
   - `GET /pois`: Obtiene el estado actual de los POIs (incluyendo `Museum` y `Beach`) desde Orion.
   - `GET /events`: Obtiene los eventos activos desde Orion.
+   - `GET /occupancy_trend/{poi_id}`: consolida el estado actual del POI desde Orion con el histórico de QuantumLeap, fuerza el último punto del histórico a reflejar el aforo vigente y arranca la predicción desde ese mismo valor para mantener coherencia visual y matemática en la UI.
   - `POST /tourist/checkin`: Simula el escaneo de un QR por parte de un turista, registrando entidades `ConsumptionBehavior` y `TouristTrip` en Orion.
   - `GET /match/{user_id}`: Obtiene estudiantes SICUE afines en la misma ciudad destino.
   - `GET /recommend_events/{user_id}`: Obtiene eventos recomendados para el estudiante según similitud semántica entre intereses del perfil y contenido de cada evento, incluyendo `match_score` y datos del `PointOfInterest` asociado.

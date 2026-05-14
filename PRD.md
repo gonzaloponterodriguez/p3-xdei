@@ -1,9 +1,9 @@
 # Product Requirements Document (PRD)
 
-## Producto: SmartTourism Social Guide
+## Producto: Smart Tourism SICUE Hub
 
 ### 1. Visión del Producto
-Proporcionar a los "Solo Travelers" una herramienta inteligente que optimice su experiencia de viaje combinando recomendaciones geolocalizadas, previsión de multitudes mediante modelos de IA, e interacción social con otros viajeros de mentalidad similar.
+**"Smart Tourism SICUE Hub"** es la plataforma definitiva para estudiantes de intercambio SICUE que buscan transformar su experiencia de movilidad académica en una aventura social, inteligente y sin aglomeraciones. Combinamos recomendaciones geolocalizadas impulsadas por IA, predicción de multitudes en tiempo real, y conexión social entre perfiles afines para crear una comunidad global de estudiantes que comparten no solo ciudad destino, sino también intereses, carreras y valores.
 
 ### 2. Historias de Usuario y Criterios de Aceptación
 
@@ -42,6 +42,7 @@ Proporcionar a los "Solo Travelers" una herramienta inteligente que optimice su 
   - Se muestra una gráfica (mediante ChartJS en la vista "Mi Perfil") que visualiza el `ConsumptionBehavior` (gasto por categoría y tiempo de visita).
   - El sistema muestra una predicción de aforo usando un modelo predictivo entrenado (Scikit-learn/Pandas) sobre datos históricos temporales.
   - La predicción se apoya en el ecosistema FIWARE ya levantado por `./services start` y en los datos históricos disponibles.
+  - Visualización de tendencia predictiva de aforo: completada.
 
 **Historia de Usuario 2.3:** Como estudiante SICUE, quiero ver una comunidad de perfiles afines en mi ciudad destino para conectar con facilidad.
 - **Criterios de Aceptación:**
