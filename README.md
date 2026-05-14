@@ -104,11 +104,6 @@ cd p3-xdei
 # 2. Levantar toda la infraestructura (FIWARE + Backend + IoT Simulator)
 ./services start
 
-# 3. En otra terminal, instalar dependencias del frontend e iniciar Vite
-cd frontend
-npm install
-npm run dev
-
 # ✅ Acceder a la aplicación
 # Frontend: http://localhost:5173/
 # Backend: http://localhost:8000/
